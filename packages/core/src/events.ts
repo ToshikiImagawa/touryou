@@ -197,6 +197,14 @@ export type EventBody =
     }
   | {
       /**
+       * 自動承認（`via: "autoApprove"`）で承認した拡張の取り消し（#248）。行為者は人間だけ。取り消すと、その許可は有効な範囲から外れる
+       * （記録は残し、状態を `revoked` にする）。取り消せるのは、自動承認で承認済みのものだけ。
+       */
+      readonly type: "scope.extensionRevoked";
+      readonly payload: { readonly extensionId: string };
+    }
+  | {
+      /**
        * 実行中の方針の規則の変更（#194 PR4）。config の方針（基準）に、実行中に足す・外す規則。行為者は人間だけ
        * （人間でないものは畳み込みで拒否する）。`list: "autoApprove"` は、承認の接続（#248）の規則として使われる。
        * 同じ規則の足しは、すでにあれば何も変えない。ない規則の取り外しも、何も変えない。
@@ -674,7 +682,11 @@ export interface ExtensionRecord {
   readonly nodeId: string;
   readonly target: ExtensionTarget;
   readonly reason: string;
-  readonly status: "open" | "approved" | "rejected" | "split";
+  readonly status: "open" | "approved" | "rejected" | "split" | "revoked";
+  /** 取り消したイベントの `seq`・時刻と、取り消した者（人間）。`revoked` のときだけ（#248）。 */
+  readonly revokedSeq?: number;
+  readonly revokedAt?: string;
+  readonly revokedBy?: Actor;
   /** 要求のイベントの `seq`。 */
   readonly requestedSeq: number;
   /** 要求・判定の時刻（ISO 8601 UTC）。古いスナップショットにはない。 */
@@ -892,6 +904,7 @@ export type FoldFailureCode =
   | "tooManyReports"
   | "unknownExtension"
   | "extensionAlreadyDecided"
+  | "extensionNotRevocable"
   | "invalidState";
 
 /** どのイベント（`seq`）で拒否したかを持つ失敗。壊れたイベントで `seq` が分からないときは 0。 */
@@ -1151,7 +1164,8 @@ const extensionShape = (x: unknown): boolean =>
   (x.status === "open" ||
     x.status === "approved" ||
     x.status === "rejected" ||
-    x.status === "split") &&
+    x.status === "split" ||
+    x.status === "revoked") &&
   Number.isInteger(x.requestedSeq);
 const instructionShape = (x: unknown): boolean =>
   isRec(x) &&
@@ -2753,6 +2767,46 @@ function step(d: Draft, raw: unknown): Result<boolean, FoldFailure> {
         decidedAt: raw.at as string,
         ...(granted === undefined ? {} : { granted }),
         ...(via === undefined ? {} : { via }),
+      });
+      return commit();
+    }
+
+    case "scope.extensionRevoked": {
+      const { extensionId } = p;
+      if (!isId(extensionId)) return invalid(seq, "scope.extensionRevoked の payload");
+      // 取り消しは人間だけ（許可を外す操作だが、daemon・子・統合ノードの記録としては受けない）
+      if (!("human" in actor)) {
+        return reject(
+          seq,
+          "invalidPayload",
+          "scope.extensionRevoked の行為者は人間だけ",
+          "人間の操作として記録する",
+        );
+      }
+      const i = d.extensionIdx.get(extensionId);
+      const cur = i === undefined ? undefined : d.extensions[i];
+      if (i === undefined || cur === undefined) {
+        return reject(
+          seq,
+          "unknownExtension",
+          `拡張要求 ${extensionId} は存在しない`,
+          "拡張要求の ID を確認する",
+        );
+      }
+      if (cur.status !== "approved" || cur.via !== "autoApprove") {
+        return reject(
+          seq,
+          "extensionNotRevocable",
+          `拡張要求 ${extensionId} は、自動承認で承認済みのものではない（状態 ${cur.status}）`,
+          "取り消せるのは、自動承認で承認済みのものだけ",
+        );
+      }
+      d.extensions[i] = freezeRecord({
+        ...cur,
+        status: "revoked" as const,
+        revokedSeq: seq,
+        revokedBy: actor,
+        revokedAt: raw.at as string,
       });
       return commit();
     }

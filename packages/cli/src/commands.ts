@@ -155,6 +155,8 @@ const USAGE = `使い方:
       実行中の方針の規則を足す・外す（人間だけ。記録と受信箱に残る）。deny も足せる。規則は 1 つの引数（例: 'Bash(git push:*)'）
   touryou scope decide <拡張要求の ID> <approve|reject|split> [--also-limit] [--request-id <id>]
       範囲の拡張を判定する（人間だけ。画面と同じ）。--also-limit は、承認する対象を根の上限（permissions.allow）にも足す（approve のときだけ）
+  touryou scope revoke <拡張要求の ID> [--request-id <id>]
+      自動承認（autoApprove）で承認した拡張を取り消す（人間だけ）。許可は子の範囲から外れ、子に知らされる。人が判定した承認は取り消せない
   touryou launchd init [--org <組織の逆ドメイン。省略で Label は touryou.daemon>] [--path-prefix <ディレクトリ>] [--config <絶対パス> | --others]
       daemon・touryou-mcp を launchd で常駐させる起動スクリプトと plist を、$HOME/.touryou の下に生成する（窓口・トークンは不要。launchctl は実行しない。
       トークンの値は、生成も表示もしない）。詳しくは docs/launchd.md
@@ -193,6 +195,7 @@ const ALLOWED_FLAGS: Readonly<Record<string, readonly string[]>> = {
   "policy-add": [],
   "policy-remove": [],
   "scope-decide": ["--also-limit"],
+  "scope-revoke": [],
 };
 /** 値を取るオプション。 */
 const VALUE_FLAGS: ReadonlySet<string> = new Set([
@@ -1491,8 +1494,10 @@ export async function runCommand(
     command = `policy-${rest[0]}`;
     rest = rest.slice(1);
   } else if (command === "scope") {
-    if (rest[0] !== "decide") return usageError("touryou scope には、decide を指定する");
-    command = "scope-decide";
+    if (rest[0] !== "decide" && rest[0] !== "revoke") {
+      return usageError("touryou scope には、decide・revoke のどちらかを指定する");
+    }
+    command = `scope-${rest[0]}`;
     rest = rest.slice(1);
   }
   const allowed = ALLOWED_FLAGS[command];
@@ -1599,6 +1604,33 @@ export async function runCommand(
     return {
       exitCode: 0,
       stdout: `${res.value.changed ? verb : "変わらなかった（すでにその状態）"}: ${list} ${terminalSafe(rule, 200)}\nrequestId: ${id}\n`,
+      stderr: "",
+    };
+  }
+  if (command === "scope-revoke") {
+    const [extensionId, ...more] = positional;
+    if (extensionId === undefined || more.length !== 0) {
+      return usageError("touryou scope revoke <拡張要求の ID>");
+    }
+    const id = requestId ?? deps.newRequestId();
+    const res = await invoke(
+      deps.client,
+      id,
+      "scope.revoke",
+      { extensionId },
+      (v): v is { state: string } => isRecord(v) && typeof v.state === "string",
+    );
+    if (res.kind === "failure") return failed(res.failure);
+    if (res.kind === "unconfirmed") {
+      return unconfirmed(
+        res.reason,
+        `"$HOME/.touryou/current/bin/touryou" ${argv.join(" ")} --request-id ${id}`,
+        id,
+      );
+    }
+    return {
+      exitCode: 0,
+      stdout: `自動承認を取り消した（子の状態 ${terminalSafe(res.value.state, 32)}）\nrequestId: ${id}\n`,
       stderr: "",
     };
   }

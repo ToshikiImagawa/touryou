@@ -528,6 +528,45 @@ export function createScopeHandlers(deps: ScopeHandlerDeps) {
         },
       };
     },
+
+    /** 自動承認で承認した拡張の取り消し（#248。人間だけ）。記録したあと、動作中の子のアダプタの範囲を縮める。 */
+    "scope.revoke": async (req: HandlerRequest<"scope.revoke">): Promise<R<"scope.revoke">> => {
+      if (req.role !== "human") {
+        return fail(
+          "forbidden",
+          "取り消せるのは人間だけ",
+          "人（状態画面・touryou scope revoke）に頼む",
+        );
+      }
+      const actor: Actor = { human: true };
+      const { extensionId } = req.params;
+      const ext = log.state().extensions.find((x) => x.extensionId === extensionId);
+      if (ext === undefined) {
+        return fail("notFound", "拡張要求が見つからない", "拡張要求の ID を確認する");
+      }
+      const stateOfNode = (): NodeState => stateOf(log.state(), ext.nodeId) as NodeState;
+      // 取り消し済みへの再送: 記録はせず、アダプタの更新だけをやり直す（冪等）
+      if (ext.status === "revoked") {
+        const failed = applyToAdapter(ext, extensionId);
+        return failed ?? { ok: true, value: { state: stateOfNode() } };
+      }
+      if (ext.status !== "approved" || ext.via !== "autoApprove") {
+        return fail(
+          "extensionNotRevocable",
+          "取り消せるのは、自動承認で承認済みのものだけ",
+          "人が判定した承認は、取り消さない（範囲は、ノードを止めるなどで縮める）",
+        );
+      }
+      const revoked = appendAtomically(log, deps.clock, req.requestId, actor, [
+        { type: "scope.extensionRevoked", payload: { extensionId } },
+      ]);
+      if (!revoked.ok) return revoked;
+      const after = log.state().extensions.find((x) => x.extensionId === extensionId) ?? ext;
+      const failed = applyToAdapter(after, extensionId);
+      if (failed) return failed;
+      notifyChild(ext, "revoke", actor, req.requestId);
+      return { ok: true, value: { state: stateOfNode() } };
+    },
   };
 
   /** 承認を、動作中の子のアダプタへ反映する（動作中でなければ、次回の起動で有効な範囲が使われるので、何もしない）。 */
@@ -581,7 +620,7 @@ export function createScopeHandlers(deps: ScopeHandlerDeps) {
   /** 判定の結果を、動作中の子に追加指示として記録して届ける（失敗は判定を妨げない）。 */
   function notifyChild(
     ext: ExtensionRecord,
-    decision: "approve" | "reject" | "split",
+    decision: "approve" | "reject" | "split" | "revoke",
     actor: Actor,
     requestId: string,
   ): void {
@@ -600,20 +639,24 @@ export function createScopeHandlers(deps: ScopeHandlerDeps) {
           : `範囲の拡張の要求（${what}）は承認された。使ってよい`
         : decision === "reject"
           ? `範囲の拡張の要求（${what}）は却下された。範囲の内側で進める`
-          : `範囲の拡張の要求（${what}）は、作業を切り出して別に進めることになった。範囲の内側で進める`;
+          : decision === "revoke"
+            ? `自動で承認した範囲の拡張（${what}）は、人間が取り消した。使えなくなった。範囲の内側で進める`
+            : `範囲の拡張の要求（${what}）は、作業を切り出して別に進めることになった。範囲の内側で進める`;
     const notifyId = `${requestId}/notify`;
     const before = alreadyApplied(log.state(), actor, notifyId);
-    // 種類（状態画面のやり取りの札。#115）
+    // 種類（状態画面のやり取りの札。#115）。取り消しは、種類のない指示（関係図の矢印を増やさない）
     const kind =
       decision === "approve"
         ? ("extensionApproved" as const)
         : decision === "reject"
           ? ("extensionRejected" as const)
-          : ("extensionSplit" as const);
+          : decision === "split"
+            ? ("extensionSplit" as const)
+            : undefined;
     const r = appendAtomically(log, deps.clock, notifyId, actor, [
       {
         type: "node.instructed",
-        payload: { nodeId: ext.nodeId, text, kind },
+        payload: { nodeId: ext.nodeId, text, ...(kind === undefined ? {} : { kind }) },
       },
     ]);
     if (!r.ok) {

@@ -13,7 +13,7 @@ category: "security"
 
 # 子の権限管理 決定ログ（自動承認の範囲）案
 
-> 案（#194 の PR2 で、task の下書きから移した）。利用者の回答が食い違っていた（受信箱 3490: D、3515: C）が、この PR の依頼では「B+C の組み合わせ（案 D）」に決まっている。本書は D 前提で書き、C に変わる場合の差も書く。PR2 では、`autoApprove` の読み込みと検査だけを入れた。承認への接続（`extensionDecided` の `via`・1 つの子あたり 50 件の歯止め・監査）は #248 の 1 つ目の PR で入った。取り消し（`scope.extensionRevoked`）は、この時点の記録にもコードにもなく、#248 の 2 つ目の PR で入れる。元の設計書（`.sdd/task/194/design.md`）は task の整理で残っていない。決定として必要な分は本書に移してあり、現状の挙動は [config.md](../../docs/config.md) の「権限の規則（`permissions`・`autoApprove`）」にある。
+> 案（#194 の PR2 で、task の下書きから移した）。利用者の回答が食い違っていた（受信箱 3490: D、3515: C）が、この PR の依頼では「B+C の組み合わせ（案 D）」に決まっている。本書は D 前提で書き、C に変わる場合の差も書く。PR2 では、`autoApprove` の読み込みと検査だけを入れた。承認への接続（`extensionDecided` の `via`・1 つの子あたり 50 件の歯止め・監査）は #248 の 1 つ目の PR で入った。取り消し（`scope.extensionRevoked`）は、この時点の記録にもコードにもなく、#248 の 2 つ目の PR で入れた（人間だけ・自動承認のものだけ。`touryou scope revoke`）。元の設計書（`.sdd/task/194/design.md`）は task の整理で残っていない。決定として必要な分は本書に移してあり、現状の挙動は [config.md](../../docs/config.md) の「権限の規則（`permissions`・`autoApprove`）」にある。
 
 ## 2026-11-22 人間の規則に一致した読み取り専用のものは daemon が決定的に承認し、それ以外は人の上限の内側で root が承認する
 

@@ -333,6 +333,10 @@ const VALIDATORS: Validators = {
     if (o.alsoLimit && decision !== "approve") fail("alsoLimit は approve のときだけ付けられる");
     return { ...base, alsoLimit: o.alsoLimit as boolean };
   },
+  "scope.revoke": (p) => {
+    const o = strict(p, ["extensionId"]);
+    return { extensionId: id(o, "extensionId") };
+  },
   "config.reload": (p) => {
     strict(p, []);
     return {};

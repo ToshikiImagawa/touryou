@@ -157,6 +157,7 @@ export function purgeEventSeqs(
         subject = e.payload.nodeId;
         break;
       case "scope.extensionDecided":
+      case "scope.extensionRevoked":
         subject = extension.get(e.payload.extensionId);
         break;
       case "inbox.resolved":

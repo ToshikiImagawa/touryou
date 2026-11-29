@@ -206,7 +206,8 @@ SDK による子の起動・子の認証・子の HOME の隔離・子用の HTT
   - 承認の前に、通常の承認と同じ検査（上限の内側・`permissions.deny`・`permissions.ask`・範囲の検査）を通します。1 つでも通らなければ、自動承認せず、人間の判定の流れ（受信箱の範囲違反）になります。
   - コマンドの依頼（`kind: command`）は、さらに、依頼の文字列そのものが、作業ツリーの中を探す読み取りだけのコマンドと確かめられたときだけです（規則の前方一致に当たっても、`find -exec` のような形は人間の判定になります）。書き込み（`kind: write`）は、自動承認されません。
   - 承認の記録（`scope.extensionDecided`）の判定者は `system`（daemon）で、`via: "autoApprove"` が付きます。`via` は、daemon の承認で、子が頼んだ対象そのままのときだけ記録に入ります（人間・子・統合ノードの判定には付けられません）。
-  - **1 つの子あたり 50 件**までです（`LIMITS.autoApprovedPerNode`）。超えた依頼は、人間の判定になります。同じ依頼を繰り返しても、件数は増えません（同じ `requestId` は 1 件）。
+  - **1 つの子あたり 50 件**までです（`LIMITS.autoApprovedPerNode`）。超えた依頼は、人間の判定になります。同じ依頼を繰り返しても、件数は増えません（同じ `requestId` は 1 件）。取り消した件も、数に残ります。
+  - **取り消し**: `touryou scope revoke <拡張要求の ID>`（人間だけ）で、自動承認した許可を取り消せます。許可は子の範囲から外れ（動作中の子のアダプタにも反映）、子には追加指示で知らせます。記録は消さず、`scope.extensionRevoked` を足し、拡張の状態を `revoked` にします。取り消せるのは、自動承認で承認済みのものだけです（人が判定した承認は取り消せません）。
 - 依頼できるのは CLI の子だけです（Desktop の子は v0.2.0 以降）。
 - `permissions.ask` に当たる MCP ツールは、子の依頼を統合ノードの判定（`scope_decide`）で承認できず、人間（状態画面）だけが承認できます（`forbidden`。deny に当たるものは、人間でも承認できません）。
 
@@ -216,7 +217,8 @@ SDK による子の起動・子の認証・子の HOME の隔離・子用の HTT
 - 新の daemon は、`permissions`・`autoApprove` のない旧の設定を、そのまま同じ意味で読みます。
 - 新しい版の項目を、古い daemon の設定に書いたときの「未知のキー」の文には、「新しい版の項目なら daemon の版を上げる」と案内が付きます。
 - MCP ツールの依頼（`scope_extend` の `kind: mcp`）を使い始めると、イベント列に、旧の daemon（〜0.1.6）が読めない種類の値（拡張の対象 `mcp`）が入ります。**1 度でも MCP ツールを頼んだら、旧の daemon には戻せません**（状態のスナップショットの版も 15 に上がります）。MCP ツールを頼む前なら、`permissions`・`autoApprove` を消して、旧の daemon に戻せます。
-- 戻したときの記録の扱い（`eventlog.ts`・`events.ts` の読み込みより）: 状態のスナップショットは版（`STATE_VERSION`。今は 15）が合わないと使われず、記録の全体を最初から再生する。再生では、拡張の対象を読む `parseExtensionTarget`（`scope.extensionRequested` の `target`・`scope.extensionDecided` の `granted`）が、旧の daemon の知る種類（`write`・`command`）以外を `invalidPayload` で拒否するので、`kind: mcp` の記録が 1 つでもあると、状態を復元できない（記録は読み飛ばされない）。
+- 自動承認（`autoApprove`。#248）を使い始めると、承認の記録に `via` が入り、取り消すと `scope.extensionRevoked`（拡張の状態 `revoked`）が入ります。旧の daemon は、`via` を読めず（状態のスナップショットの版は 18 に上がります）、`scope.extensionRevoked` は未知の種類として読めません。**1 度でも自動承認・取り消しが記録されたら、旧の daemon には戻せません**。
+- 戻したときの記録の扱い（`eventlog.ts`・`events.ts` の読み込みより）: 状態のスナップショットは版（`STATE_VERSION`。今は 18）が合わないと使われず、記録の全体を最初から再生する。再生では、拡張の対象を読む `parseExtensionTarget`（`scope.extensionRequested` の `target`・`scope.extensionDecided` の `granted`）が、旧の daemon の知る種類（`write`・`command`）以外を `invalidPayload` で拒否するので、`kind: mcp` の記録が 1 つでもあると、状態を復元できない（記録は読み飛ばされない）。
 
 ## 例
 

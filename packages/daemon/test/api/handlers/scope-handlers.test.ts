@@ -1,5 +1,6 @@
 import {
   type EventBody,
+  effectiveScope,
   type Failure,
   failure,
   type NodeEvent,
@@ -136,6 +137,18 @@ const rig = (
       role: "human",
       params,
     } as unknown as HandlerRequest<"scope.decide">)) as Loose;
+  const revoke = async (
+    params: Record<string, unknown>,
+    role: "human" | "integrator" | "child" = "human",
+    requestId = `r-${++n}`,
+  ) =>
+    (await h["scope.revoke"]({
+      requestId,
+      operation: "scope.revoke",
+      role,
+      ...(role === "human" ? {} : { caller: { nodeId: role === "child" ? "c" : "m1" } }),
+      params,
+    } as unknown as HandlerRequest<"scope.revoke">)) as Loose;
   /**
    * 要求を、ハンドラを通さずに記録する。`scope.extend` が早期に断る（#249）依頼でも、要求のあとに範囲や規則が
    * 変わった場合を想定して、`scope.decide` の検査（守り）を確かめるのに使う。
@@ -151,7 +164,18 @@ const rig = (
     });
     return extensionId;
   };
-  return { log, extend, decide, decideAsHuman, seed, calls, flags, ev, s: () => log.state() };
+  return {
+    log,
+    extend,
+    decide,
+    decideAsHuman,
+    revoke,
+    seed,
+    calls,
+    flags,
+    ev,
+    s: () => log.state(),
+  };
 };
 const GIT = { target: { kind: "command", value: "git status" }, reason: "状態を見たい" };
 
@@ -803,5 +827,85 @@ describe("scope.decide（拡張の判定。承認でアダプタの範囲を更�
     await r.decide({ extensionId: id, decision: "reject" });
     const again = await r.decide({ extensionId: id, decision: "approve" });
     expect(again.error?.code).toBe("extensionAlreadyDecided");
+  });
+});
+
+describe("scope.revoke（自動承認の取り消し。#248）", () => {
+  const TOOL = "mcp__chrome__snapshot";
+  const WITH_MCP: Scope = { ...PARENT, allowedMcpTools: [TOOL] };
+  const autoApproved = async (r: ReturnType<typeof rig>) => {
+    const res = await r.extend({ target: { kind: "mcp", value: TOOL }, reason: "r" }, "c");
+    return res.value.extensionId as string;
+  };
+
+  it("人間が取り消すと、許可が子の範囲から外れ、アダプタに反映され、子に知らされる", async () => {
+    const r = rig({ rootScope: WITH_MCP, autoApproveRules: [TOOL] });
+    const id = await autoApproved(r);
+    expect(effectiveScope(r.s(), "c")?.allowedMcpTools).toEqual([TOOL]);
+    const res = await r.revoke({ extensionId: id });
+    expect(res.ok).toBe(true);
+    const ext = r.s().extensions.find((x) => x.extensionId === id);
+    expect(ext).toMatchObject({
+      status: "revoked",
+      revokedBy: { human: true },
+      via: "autoApprove",
+    });
+    expect(effectiveScope(r.s(), "c")?.allowedMcpTools).toBeUndefined();
+    expect(r.calls.updated.at(-1)?.[1].allowedMcpTools).toBeUndefined();
+    expect(r.s().instructions.at(-1)?.text).toContain("取り消した");
+  });
+
+  it("取り消せるのは人間だけ（統合ノード・子は forbidden。記録も変わらない）", async () => {
+    const r = rig({ rootScope: WITH_MCP, autoApproveRules: [TOOL] });
+    const id = await autoApproved(r);
+    const seq = r.s().lastSeq;
+    for (const role of ["integrator", "child"] as const) {
+      expect((await r.revoke({ extensionId: id }, role)).error?.code).toBe("forbidden");
+    }
+    expect(r.s().lastSeq).toBe(seq);
+    expect(r.s().extensions[0]).toMatchObject({ status: "approved" });
+  });
+
+  it("人が判定した承認・未判定・却下は取り消せない（自動承認のものだけ）", async () => {
+    const r = rig({ rootScope: WITH_MCP });
+    const open = (await r.extend({ target: { kind: "mcp", value: TOOL }, reason: "r" }, "c")).value
+      .extensionId as string;
+    expect((await r.revoke({ extensionId: open })).error?.code).toBe("extensionNotRevocable");
+    await r.decideAsHuman({ extensionId: open, decision: "approve" });
+    expect((await r.revoke({ extensionId: open })).error?.code).toBe("extensionNotRevocable");
+    expect((await r.revoke({ extensionId: "nothing" })).error?.code).toBe("notFound");
+  });
+
+  it("取り消し済みへの再送は、記録を増やさず、アダプタの更新だけをやり直す（冪等）", async () => {
+    const r = rig({ rootScope: WITH_MCP, autoApproveRules: [TOOL] });
+    const id = await autoApproved(r);
+    await r.revoke({ extensionId: id });
+    const seq = r.s().lastSeq;
+    const updates = r.calls.updated.length;
+    expect((await r.revoke({ extensionId: id })).ok).toBe(true);
+    expect(r.s().lastSeq).toBe(seq);
+    expect(r.calls.updated.length).toBe(updates + 1);
+  });
+
+  it("取り消した件も、50 件の歯止めの数に残る（取り消しと再依頼の繰り返しで歯止めを外せない）", async () => {
+    const r = rig({ rootScope: WITH_MCP, autoApproveRules: [TOOL] });
+    const id = await autoApproved(r);
+    await r.revoke({ extensionId: id });
+    expect(
+      r.s().extensions.filter((x) => x.nodeId === "c" && x.via === "autoApprove"),
+    ).toHaveLength(1);
+  });
+
+  it("畳み込み: 取り消しは人間の記録だけ。自動承認でない・未承認のものは拒否する", () => {
+    const r = rig({ rootScope: WITH_MCP });
+    const extensionId = r.seed("c", { kind: "mcp", value: TOOL });
+    const body: EventBody = { type: "scope.extensionRevoked", payload: { extensionId } };
+    let k = 0;
+    const append = (actor: Parameters<typeof r.log.append>[0]["actor"]) =>
+      r.log.append({ requestId: `rv-${++k}`, actor, body });
+    expect(append({ human: true }).ok).toBe(false); // 未承認
+    for (const actor of [{ system: true }, { nodeId: "m1" }, { nodeId: "c" }] as const) {
+      expect(append(actor).ok).toBe(false);
+    }
   });
 });

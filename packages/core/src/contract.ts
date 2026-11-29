@@ -310,6 +310,15 @@ export interface OperationMap {
     result: { state: NodeState; limitAdded?: boolean };
   };
   /**
+   * 自動承認（`via: "autoApprove"`）で承認した拡張を取り消す（人間だけ。`scope.extensionRevoked` を記録する。#248）。
+   * 取り消した許可は、有効な範囲から外れ、動作中の子のアダプタにも反映される（子の範囲を縮める）。取り消した理由は、子に伝える。
+   * 取り消せるのは、自動承認で承認済みのものだけ（人が判定したものは、取り消さない）。
+   */
+  "scope.revoke": {
+    params: { extensionId: string };
+    result: { state: NodeState };
+  };
+  /**
    * 設定ファイル config.json の、方針（`rootScope`・`permissions`・`autoApprove`）を読み込み直す（人間だけ。#194 PR4）。
    * 検査（`parseConfig`）に通ったときだけ、方針を入れ替える。ほかの項目が変わっていれば、再起動が要る項目の名前を返し、反映しない。
    * `changed`: 入れ替えた項目の名前。`restartRequired`: 変わっているが、再起動しないと効かない項目の名前。
@@ -777,6 +786,7 @@ export const ROLE_OPERATIONS = {
     "node.hookUnbind",
     "node.hookToken",
     "scope.decide",
+    "scope.revoke",
     "config.reload",
     "policy.ruleChange",
     "node.reclaimInstruct",

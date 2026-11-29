@@ -29,6 +29,7 @@ export const RESULT_KEYS: ResultKeys = {
   "decision.present": ["decisionId"],
   "node.split": ["newNodeId"],
   "scope.decide": ["state"],
+  "scope.revoke": ["state"],
   "config.reload": ["changed", "restartRequired", "overLimit"],
   "policy.ruleChange": ["changed"],
   "node.review": ["state"],
