@@ -122,7 +122,7 @@ const defaultProbe = async (port: number): Promise<number | undefined> => {
   }
 };
 
-const defaultIsPidAlive = (pid: number): boolean => {
+export const defaultIsPidAlive = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
     return true;

@@ -6,6 +6,7 @@
 # - DIST_VERSION があれば、ファイル名に版を入れる（touryou-<版>-<os>-<arch>.tar.gz。中のディレクトリは touryou-<os>-<arch>）。
 # - macOS では、Node を TouRyou.app（Contents/MacOS/TouRyou）に入れ、入れ物ごと手元の署名（ad-hoc）にする。bin/node は、その中の node への
 #   相対のシンボリックリンク（node は 1 つだけ）。launchd は、入れ物の中の node を起こすので、ログイン項目に「TouRyou」と出る（#73）。
+#   さらに、メニューバーの部品（packages/menubar/TouRyouMenu.swift）を swiftc で作り、同じ入れ物の中（Contents/MacOS/TouRyouMenu）に置く（#291）。
 set -euo pipefail
 out="${1:?出力のディレクトリ（絶対パス）を渡す}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -187,7 +188,24 @@ PLIST
     [ "${sz}" = 512 ] || sips -z "$((sz * 2))" "$((sz * 2))" "${root}/assets/icon/icon-512.png" --out "${iconset}/icon_${sz}x${sz}@2x.png" >/dev/null
   done
   iconutil -c icns "${iconset}" -o "${app}/Contents/Resources/AppIcon.icns"
-  # hardened runtime は付けない（node〔V8〕の JIT のため）。中の実行ファイルは 1 つ（主の TouRyou）だけなので、入れ物の署名で中も署名し直される
+  # メニューバーの部品（#291）: Swift の単体の実行ファイルを、Mac のビルドのときだけ作り、TouRyou.app の中（Contents/MacOS/TouRyouMenu）に置く。codesign の前。
+  # 最低の macOS は 13.5（同梱の Node 22 の公式の配布物が、macOS 13.5 以上を求めるため。それより低くしても、node が動かない）。docs/launchd.md
+  # -swift-version 5: 部品は単純な AppKit の 1 ファイル。Swift 6 の厳密な並行性の検査は、使わない
+  menu_bin="${app}/Contents/MacOS/TouRyouMenu"
+  echo "== メニューバーの部品（packages/menubar/TouRyouMenu.swift）を swiftc で作り、TouRyou.app に入れる（#291）"
+  swiftc -O -swift-version 5 -target "${want_arch}-apple-macosx13.5" "${root}/packages/menubar/TouRyouMenu.swift" -o "${menu_bin}"
+  [ -f "${menu_bin}" ] && [ -x "${menu_bin}" ] || { echo "メニューバーの部品を作れなかった" >&2; exit 1; }
+  menu_desc="$(file -b "${menu_bin}")"
+  case "${menu_desc}" in
+    *Mach-O*"${want_arch}"*) ;;
+    *) echo "メニューバーの部品が、想定の CPU（${want_arch}）でない: ${menu_desc}" >&2; exit 1 ;;
+  esac
+  if otool -L "${menu_bin}" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/|@rpath/|@loader_path/|@executable_path/)'; then
+    echo "メニューバーの部品が、システム以外の動的ライブラリに依存している" >&2; exit 1
+  fi
+  # 入れ物の署名は、中の実行ファイルを署名し直さない（--deep を使わない）ので、部品は、先に別に署名する（入れ物と同じ ad-hoc）
+  codesign --force --sign - --identifier "${bundle_id}.menu" "${menu_bin}"
+  # hardened runtime は付けない（node〔V8〕の JIT のため）。部品は上で署名済み。入れ物の署名は、主の TouRyou（node）を署名し、部品の署名を封印に含める
   codesign --force --sign - "${app}"
   codesign --verify --strict --verbose=2 "${app}"
   sig="$(codesign -dv "${app}" 2>&1)"

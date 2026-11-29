@@ -39,6 +39,9 @@ if [ "$(uname -s)" = Darwin ]; then
   [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")" = TouRyou ] || { echo "CFBundleExecutable が TouRyou でない"; exit 1; }
   [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$app/Contents/Info.plist")" = TouRyou ] || { echo "CFBundleName が TouRyou でない"; exit 1; }
   [ "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist")" = true ] || { echo "LSUIElement が true でない"; exit 1; }
+  # メニューバーの部品（#291）: 入っていて、署名が通る（起動はしない。メニューバーの表示は、実機で確かめる）
+  [ -x "$app/Contents/MacOS/TouRyouMenu" ] || { echo "メニューバーの部品（TouRyouMenu）がない・実行できない"; exit 1; }
+  codesign --verify --strict --verbose=2 "$app/Contents/MacOS/TouRyouMenu"
   [ "$(cd "$dir/bin" && cd -P "$(dirname "$(readlink node)")" && pwd -P)/TouRyou" = "$(cd -P "$app/Contents/MacOS" && pwd -P)/TouRyou" ] || { echo "bin/node が TouRyou.app の node を指さない"; exit 1; }
 fi
 echo "（この確認は、runner 上の展開先に quarantine が付かないため、Gatekeeper の影響は確かめられない。macOS の手元で確認する）"

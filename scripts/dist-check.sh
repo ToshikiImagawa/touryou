@@ -42,6 +42,13 @@ top="$(ls "$work/x")"
       for f in TouRyou.app/Contents/MacOS/TouRyou TouRyou.app/Contents/Info.plist TouRyou.app/Contents/Resources/AppIcon.icns; do
         [ -f "$work/x/${top}/$f" ] && [ ! -L "$work/x/${top}/$f" ] || { echo "検査に当たった: TouRyou.app の ${f} がない（または、リンク）" >&2; rc=1; }
       done
+      # メニューバーの部品（#291。packages/menubar/TouRyouMenu.swift を dist-build.sh が swiftc で作る）。supervisor が起こすので、通常のファイルで実行できること
+      menu="$work/x/${top}/TouRyou.app/Contents/MacOS/TouRyouMenu"
+      if [ ! -f "$menu" ] || [ -L "$menu" ]; then
+        echo "検査に当たった: メニューバーの部品（TouRyou.app の MacOS/TouRyouMenu）がない（または、リンク）" >&2; rc=1
+      elif [ ! -x "$menu" ]; then
+        echo "検査に当たった: メニューバーの部品（TouRyou.app の MacOS/TouRyouMenu）が実行できない" >&2; rc=1
+      fi
       [ "$(readlink "$work/x/${top}/bin/node" 2>/dev/null)" = "../TouRyou.app/Contents/MacOS/TouRyou" ] ||
         { echo "検査に当たった: bin/node が、TouRyou.app の中の node への相対のリンクでない" >&2; rc=1; }
       ;;

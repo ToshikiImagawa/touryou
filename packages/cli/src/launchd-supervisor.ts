@@ -41,6 +41,7 @@ import {
   plainPath,
   readDaemonPlist,
 } from "./launchd-plists.js";
+import { ensureMenubar, type MenubarResult } from "./menubar.js";
 import {
   addToRegistry,
   inspectEntries,
@@ -849,10 +850,16 @@ export function superviseForever(opts: {
   readonly write: (line: string) => void;
   readonly intervalMs?: number;
   readonly probe?: (port: number) => Promise<number | undefined>;
+  /** メニューバーの部品を起こす（試験で差し替える）。既定は `ensureMenubar`。 */
+  readonly menubar?: (base: string) => MenubarResult;
 }): Promise<CommandResult> {
   const base = join(opts.home, ".touryou");
   const intervalMs = opts.intervalMs ?? SUPERVISOR_INTERVAL_MS;
   let last = "";
+  // メニューバーの部品（macOS の配布物だけに入っている）は、起動のとき 1 回だけ起こす（閉じられたものを、毎周は起こし直さない。#291）
+  const menubar = (opts.menubar ?? ensureMenubar)(base);
+  if (menubar.state === "started") opts.write(`メニューバーの部品を起こした（pid ${menubar.pid}）`);
+  if (menubar.state === "failed") opts.write(menubar.reason);
   const loop = superviseLoop(
     {
       registryFile: registryPath(opts.home),

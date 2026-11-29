@@ -178,3 +178,13 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol
 期待: `"id":1` を含む JSON の 1 行が標準出力に返り、標準入力が閉じると終わる。daemon が動いていない場合の見え方は、checklist の N3。CI の確認: 起動口は **CI で確認できる**。会話からの接続は **実機だけ**。
 
 後片付け: daemon を Ctrl-C で止め、`rm -rf "$work"`。
+
+## 7. メニューバーの部品（macOS だけ。#291）
+
+`TouRyou.app/Contents/MacOS/TouRyouMenu`（`packages/menubar/TouRyouMenu.swift` を `scripts/dist-build.sh` が swiftc で作る）の確認。**CI（macos-15）で確かめること**: swiftc が通る・Mach-O（arm64）である・システム以外の動的ライブラリに依存しない・`codesign` が通る（`dist-build.sh`）、`scripts/dist-check.sh` が部品の存在と実行ビットを確かめる、`scripts/dist-smoke.sh` が部品の署名を確かめる。**実機でしか確かめられない（すべて未確認）**:
+
+- **Gatekeeper**: curl で取得した（quarantine が付かない）配布物の `TouRyouMenu` が、ad-hoc の署名のまま起動すること。ブラウザで取得した（quarantine が付く）ときは、起動を拒まれうる（`/setup` の「起動に失敗したとき」と同じ扱いか）。
+- **NSStatusItem**: メニューバーに「TouRyou」が出て、リポジトリごとの状態・入っている版の注意書きが出ること。Dock に出ないこと。
+- **ログイン項目が 1 つのまま**: supervisor の子として起こした `TouRyouMenu` が、システム設定の「ログイン項目と機能拡張」に、2 つ目の項目を増やさないこと。
+- **版上げで、古いメニューバーのプロセスが残らないか**: supervisor は、`menubar.pid` の pid が生きていれば起こさない。版上げで supervisor を止めて付け替えても、前の版の `TouRyouMenu` は動いたままになりうる（前の版の表示のまま）。残るなら、手で終了する（メニューの「メニューを閉じる」）→ supervisor を起動し直す。
+- **操作**: 「状態画面を開く」で状態画面が開くこと。「daemon を起動し直す…」の確認の文が出て、承諾すると約 30 秒後に daemon が起こし直されること。

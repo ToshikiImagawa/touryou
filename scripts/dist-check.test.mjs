@@ -49,6 +49,8 @@ const makeTarball = (extra) => {
   mkdirSync(join(app, "MacOS"), { recursive: true });
   mkdirSync(join(app, "Resources"), { recursive: true });
   writeFileSync(join(app, "MacOS", "TouRyou"), "");
+  writeFileSync(join(app, "MacOS", "TouRyouMenu"), ""); // メニューバーの部品（#291）
+  chmodSync(join(app, "MacOS", "TouRyouMenu"), 0o755);
   writeFileSync(join(app, "Info.plist"), "");
   writeFileSync(join(app, "Resources", "AppIcon.icns"), "");
   symlinkSync("../TouRyou.app/Contents/MacOS/TouRyou", join(top, "bin", "node"));
@@ -86,6 +88,21 @@ test("dist-check: macOS の配布物で、bin/node が TouRyou.app を指さな�
   const r2 = run(makeTarball((top) => rmSync(join(top, "TouRyou.app", "Contents", "Info.plist"))));
   assert.equal(r2.status, 1);
   assert.match(r2.stderr, /Info\.plist がない/);
+});
+
+test("dist-check: macOS の配布物で、メニューバーの部品がない・実行できないなら赤（#291）", () => {
+  const r1 = run(
+    makeTarball((top) => rmSync(join(top, "TouRyou.app", "Contents", "MacOS", "TouRyouMenu"))),
+  );
+  assert.equal(r1.status, 1);
+  assert.match(r1.stderr, /メニューバーの部品（TouRyou\.app の MacOS\/TouRyouMenu）がない/);
+  const r2 = run(
+    makeTarball((top) =>
+      chmodSync(join(top, "TouRyou.app", "Contents", "MacOS", "TouRyouMenu"), 0o644),
+    ),
+  );
+  assert.equal(r2.status, 1);
+  assert.match(r2.stderr, /メニューバーの部品（TouRyou\.app の MacOS\/TouRyouMenu）が実行できない/);
 });
 
 test("dist-check: v0.1.0 と同じ作り（.pnpm/node_modules/@touryou/daemon がビルドのソースを指す）なら、check_links で赤", () => {
