@@ -273,6 +273,95 @@ describe("node.spawn（子の生成と起動）", () => {
     expect(r.calls.started[0]?.mcp).toEqual({ token: `tok-${id}` });
   });
 
+  describe("廃止したロール（review・investigate。#289）", () => {
+    it.each(["review", "investigate"] as const)(
+      "role: %s の生成は roleDeprecated で断り、サブエージェントを案内する。何も作らず記録もしない",
+      async (role) => {
+        const r = rig();
+        const before = r.s().lastSeq;
+        const res = await r.call("node.spawn", { parentId: "m1", ...brief({ role }) });
+        expect(res.ok).toBe(false);
+        expect(res.error?.code).toBe("roleDeprecated");
+        expect(res.error?.cause).toContain(role);
+        const next = (res.error?.nextActions ?? []).join("\n");
+        for (const name of [
+          "touryou:reviewer",
+          "touryou:ui-reviewer",
+          "touryou:ux-reviewer",
+          "touryou:investigator",
+        ]) {
+          expect(next).toContain(name);
+        }
+        expect(next).toContain("implement");
+        expect(r.s().lastSeq).toBe(before);
+        expect(r.calls.provisioned).toEqual([]);
+        expect(r.calls.issued).toEqual([]);
+        expect(r.calls.started).toHaveLength(0);
+      },
+    );
+
+    it("implement・merge・integrator は、これまでどおり作れる", async () => {
+      for (const role of ["implement", "merge", "integrator"] as const) {
+        const r = rig();
+        const res = await r.call("node.spawn", { parentId: "m1", ...brief({ role }) });
+        expect(res.ok).toBe(true);
+        expect(r.s().nodes.find((x) => x.id === res.value.nodeId)?.role).toBe(role);
+      }
+    });
+
+    it("保存済みの review・investigate のノードは、そのまま読め、状態も進む（読み込みを壊さない）", () => {
+      const r = rig();
+      for (const [id, role] of [
+        ["old-review", "review"],
+        ["old-investigate", "investigate"],
+      ] as const) {
+        const created = r.log.append({
+          requestId: `seed-${++n}`,
+          actor: SYS,
+          body: {
+            type: "node.created",
+            payload: { nodeId: id, role, parentId: "m1", dependsOn: [] },
+          },
+        });
+        expect(created.ok).toBe(true);
+        r.ev(id, { type: "start" });
+        expect(r.s().nodes.find((x) => x.id === id)?.role).toBe(role);
+        expect(stateOf(r.s(), id)).toBe("running");
+      }
+    });
+
+    it("廃止したロールの子を切り出しても、同じロールの新しい子は作らない（node.split）", async () => {
+      const r = rig();
+      r.log.append({
+        requestId: `seed-${++n}`,
+        actor: SYS,
+        body: {
+          type: "node.created",
+          payload: {
+            nodeId: "old-review",
+            role: "review",
+            parentId: "m1",
+            dependsOn: [],
+            objective: "古いレビュー",
+            acceptanceCriteria: ["x"],
+            scope: PARENT_SCOPE,
+          },
+        },
+      });
+      r.ev("old-review", { type: "start" });
+      const before = r.s().lastSeq;
+      const res = await r.call("node.split", {
+        nodeId: "old-review",
+        keep: "mainline",
+        ...brief({ role: undefined }),
+      });
+      expect(res.ok).toBe(false);
+      expect(res.error?.code).toBe("roleDeprecated");
+      expect(r.s().lastSeq).toBe(before);
+      expect(r.calls.provisioned).toEqual([]);
+    });
+  });
+
   it("設定の実行環境（runtime）を、子の node.created に記録する。渡さなければ記録しない（#159）", async () => {
     for (const runtime of ["cli", "desktop"] as const) {
       const r = rig({ runtime, desktopAllowed: true });

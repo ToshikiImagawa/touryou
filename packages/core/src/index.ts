@@ -6,6 +6,12 @@
  * PRD: FR_001-003, FR_012, FR_026-028, NFR_007
  */
 
+/**
+ * ノードのロール。
+ *
+ * `review`・`investigate` は **廃止**（#289）。保存済みのイベントを読めるよう型に残すだけで、`node_spawn` では新しく指定できない
+ * （`DEPRECATED_NODE_ROLES`。レビュー・調査は plugin のサブエージェントに頼む）。画面の表示名は、既存のノードのために残す。
+ */
 export type NodeRole = "integrator" | "implement" | "review" | "investigate" | "merge";
 
 export const NODE_STATES = [

@@ -6,6 +6,7 @@ import {
   inboxMessage,
   inboxMessageText,
   messagePart,
+  NODE_ROLES,
   placeholdersOf,
 } from "@touryou/core";
 import { describe, expect, it } from "vitest";
@@ -229,6 +230,20 @@ describe("画面（app.js・HTML・図）の文字は、表から引く（#140�
       expect(pick, String(language)).toBe(pickLang(language));
     }
     expect(app.browserLang()).toBe("en"); // navigator がなければ英語
+  });
+
+  it("廃止したロール（review・investigate。#289）も、既存のノードのために、画面の名前の表と関係図の文字の表に残っている", () => {
+    const at = UI_JS.indexOf("var ROLE_NAMES = ");
+    expect(at).toBeGreaterThan(-1);
+    const body = UI_JS.slice(at, UI_JS.indexOf(";", at));
+    for (const role of NODE_ROLES) {
+      expect(body, `ROLE_NAMES.${role}`).toContain(`${role}: 'role.${role}'`);
+      expect(
+        uiString("ja", `role.${role}` as UiTextKey).trim().length,
+        `ui.${role}`,
+      ).toBeGreaterThan(0);
+      expect(GRAPH_TEXT[`role.${role}` as keyof typeof GRAPH_TEXT], `graph.${role}`).toBeDefined();
+    }
   });
 
   it("app.js が引く鍵・ページの data-t の鍵は、どれも表にある", () => {

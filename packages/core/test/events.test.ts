@@ -2,6 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   applyEvent,
+  DEPRECATED_NODE_ROLES,
   type EventBody,
   effectiveScope,
   evaluateScope,
@@ -10,6 +11,7 @@ import {
   initialState,
   isStopOutcome,
   LIMITS,
+  NODE_ROLES,
   type NodeEvent,
   type OrchEvent,
   type OrchState,
@@ -37,7 +39,7 @@ const ev = (
 
 const created = (
   nodeId: string,
-  role: "integrator" | "implement" | "review",
+  role: "integrator" | "implement" | "review" | "investigate",
   parentId: string | null,
   dependsOn: string[] = [],
 ): EventBody => ({
@@ -89,6 +91,25 @@ describe("畳み込み（状態はイベント列からのみ導出）", () => {
       expect(bad.error.seq).toBeGreaterThan(0);
       expect(bad.error.nextActions.length).toBeGreaterThan(0);
     }
+  });
+
+  it("廃止したロール（review・investigate。#289）の保存済みのイベントは、今も畳み込める（NODE_ROLES に残す）", () => {
+    expect([...DEPRECATED_NODE_ROLES]).toEqual(["review", "investigate"]);
+    for (const role of DEPRECATED_NODE_ROLES) expect(NODE_ROLES).toContain(role);
+    const s = must(
+      foldEvents([
+        ev(created("root", "integrator", null)),
+        ev(changed("root", { type: "start" })),
+        ev(created("r", "review", "root")),
+        ev(created("i", "investigate", "root", ["r"])),
+        ev(changed("r", { type: "start" })),
+      ]),
+    );
+    expect(s.nodes.map((n) => [n.id, n.role, n.state])).toEqual([
+      ["root", "integrator", "running"],
+      ["r", "review", "running"],
+      ["i", "investigate", "pending"],
+    ]);
   });
 
   it("未知の依存先・自己依存は拒否される", () => {

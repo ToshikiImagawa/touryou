@@ -7,6 +7,7 @@
 import {
   briefProblem,
   type DaemonOperation,
+  DEPRECATED_NODE_ROLES,
   failure,
   ID_MAX_LENGTH,
   isBoundedText,
@@ -60,7 +61,11 @@ const nodeIdOnly = z.strictObject({ nodeId: id });
 const SCHEMAS: Readonly<Record<McpOperation, z.ZodType>> = {
   "node.spawn": withBrief({
     parentId: id,
-    role: z.enum(NODE_ROLES).describe(`子のロール（${NODE_ROLES.join("・")} のどれか）`),
+    role: z
+      .enum(NODE_ROLES)
+      .describe(
+        `子のロール（${NODE_ROLES.filter((r) => !(DEPRECATED_NODE_ROLES as readonly string[]).includes(r)).join("・")} のどれか）。${DEPRECATED_NODE_ROLES.join("・")} は廃止で、新しく作れない（レビュー・調査は、plugin のサブエージェントに頼む）`,
+      ),
     runtime: z
       .enum(NODE_RUNTIMES)
       .optional()

@@ -22,6 +22,7 @@
 import {
   type Actor,
   COMPLETED_STATES,
+  DEPRECATED_NODE_ROLES,
   type EventBody,
   type Failure,
   isInSubtree,
@@ -432,6 +433,17 @@ export function createSpawner(deps: SpawnHandlerDeps) {
             ? { nodeId, status: "pending", waitingFor: waiting }
             : { nodeId, status: "running" },
       };
+    }
+
+    // 廃止したロール（review・investigate。#289）の子は、新しく作らない。保存済みのノードは読めるので、記録済みの再試行（上）は通す。
+    if ((DEPRECATED_NODE_ROLES as readonly string[]).includes(role)) {
+      return fail(
+        "roleDeprecated",
+        `ロール ${role} の子は、新しく作れない（廃止した。#289）。レビュー・調査は、plugin のサブエージェントに頼む`,
+        "レビューは、touryou:reviewer（状態画面の見た目と操作は touryou:ui-reviewer、利用者の流れと言葉は touryou:ux-reviewer）に頼む。渡すのは、受け入れ基準・最終計画・実装の base..head だけ。毎回新規で起動し、fork しない",
+        "調査は、touryou:investigator に頼む。渡すのは、調べたい問い 1 件と、調べる場所だけ。毎回新規で起動する",
+        "実装の作業を子に任せるときは、role に implement を指定する。サブエージェントの呼び方は、integrator の skill の「レビュー・調査をサブエージェントに頼む（#289）」",
+      );
     }
 
     const parent = nodeOf(state, parentId);

@@ -102,6 +102,8 @@ PRD の NFR_001〜NFR_012 を満たす。本仕様で具体化した目標値は
 ## 4.2. 型定義（論理構造）
 
 ```typescript
+// review・investigate は廃止（#289）。保存済みの記録を読むために型に残すが、
+// node_spawn・node_split では新しく作れない（roleDeprecated）。レビュー・調査は plugin のサブエージェントに任せる。
 type NodeRole = 'integrator' | 'implement' | 'review' | 'investigate' | 'merge';
 
 type NodeState =

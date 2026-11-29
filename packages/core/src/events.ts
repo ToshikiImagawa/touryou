@@ -491,6 +491,15 @@ export const NODE_ROLES = [
   "merge",
 ] as const satisfies readonly NodeRole[];
 
+/**
+ * 廃止したロール（#289）。保存済みの `node.created` を読み込めるよう `NODE_ROLES` には残すが、`node_spawn` で新しく指定できない。
+ * レビューは `touryou:reviewer`・`touryou:ui-reviewer`・`touryou:ux-reviewer`、調査は `touryou:investigator`（plugin/agents）に頼む。
+ */
+export const DEPRECATED_NODE_ROLES = [
+  "review",
+  "investigate",
+] as const satisfies readonly NodeRole[];
+
 const SCOPE_VIOLATION_REASONS: ReadonlySet<string> = new Set([
   "forbiddenLocation",
   "outsideWritable",

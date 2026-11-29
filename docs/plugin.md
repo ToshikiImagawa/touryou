@@ -88,6 +88,15 @@ plugin の構成は、`skills/<名前>/SKILL.md`（手順）・`commands/<名前
 
 investigator は、判定には関わらない。子に任せる前の事実確認や、調べれば分かる問いに答える（呼ぶ側が、結果を使って指示・判断を決める）。人が決めることは、決めずに「人に聞くこと」として返す。
 
+### review・investigate の子の廃止（#289）
+
+レビュー・調査は、touryou の子ではなく、上のサブエージェントに任せる。`node_spawn`（と、同じ生成の経路を通る `node_split`）は、`role` が `review`・`investigate` のとき、`roleDeprecated` で断り、次の操作として、頼むサブエージェントの名前と、実装を任せるときの `implement` を返す。
+
+- 保存済みの記録は、そのまま読める（`NodeRole` の型と、状態画面の表示名「レビュー」「調査」は残す）。すでにある旧ロールの子は、これまでどおり動き、`node_adopt` は変えていない。
+- すでに記録した同じ依頼の再試行は、断らずに、前と同じ結果を返す。
+- 決めの理由は、`.sdd/adr/touryou-289-subagent-review.md`。
+- **未確認**: Desktop 版の子の中で、サブエージェントが使えるかは確かめていない。使えないときの代わりの手順は決めていない。
+
 ## 使う順序
 
 前提: `git`（Xcode の Command Line Tools）が要ります（daemon が、子の作業ツリーを `git worktree` で作るため。Xcode か Command Line Tools のどちらかがあればよい）。入っていなければ、Terminal で `xcode-select --install` を実行します（`/setup` は、最初に `xcode-select -p` で確かめ、なければ止まります）。
