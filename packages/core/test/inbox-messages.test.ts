@@ -128,7 +128,7 @@ describe("知らせの文の表（#140）", () => {
     expect(isStallSummary(m.summary)).toBe(true);
     expect(m.msg).toEqual({ key: "stall", args: { node: "c4", minutes: 30 } });
     expect(inboxMessageText("en", m.msg)).toBe(
-      "Child c4 may be stuck (30 min with no report and no tool use). The parent checks with claude agents --json and reports agentState with parent_report, or asks a person to attach",
+      "Child c4 may be stuck (30 min with no report and no tool use). The parent checks the session state following the touryou:run-request skill and reports agentState with parent_report, or asks a person to attach",
     );
     expect(inboxMessageText("ja", m.msg)).toBe(m.summary);
   });

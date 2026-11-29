@@ -107,7 +107,7 @@ export const SESSION_GONE =
   /(?:session|agent|セッション)[^\n]{0,40}(?:not found|does not exist|doesn't exist|no longer exists|見つから|存在しない)|一覧に(?:も)?ない|もう一覧になかった/i;
 
 const NEXT_SIMPLE = (r: ParentRequestRecord) =>
-  `実行する前に、claude agents --json で、名前が ${r.nodeId} のセッションの id が command の id と同じかを確かめる（違えば実行せず、parent_report で outcome: failed と reason に「id が違う」と書く）。command を Bash でそのまま 1 回だけ実行する（書き換えない）。結果を parent_report（requestRef: ${r.requestRef}）で報告する: 成功は outcome: done、失敗（拒まれた・エラー）は outcome: failed と reason（出力の要点）`;
+  `touryou:run-request の skill に従う: 実行する前に、セッションの一覧で、名前が ${r.nodeId} のセッションの id が command の id と同じかを確かめる（違えば実行せず、parent_report で outcome: failed と reason に「id が違う」と書く）。command は、skill の script で、そのまま 1 回だけ実行する（書き換えない）。結果を parent_report（requestRef: ${r.requestRef}）で報告する: 成功は outcome: done、失敗（拒まれた・エラー）は outcome: failed と reason（出力の要点）`;
 
 /**
  * 破棄つきの削除の作り直し。人間が破棄を決めた（`node.discardDecided`）ノードで、最も新しい削除の依頼が
@@ -266,7 +266,7 @@ export function createParentRequestHandlers(deps: ParentRequestHandlerDeps) {
             nodeId,
             kind: r.kind,
             command,
-            next: `command を Bash でそのまま 1 回だけ実行する（書き換えない）。成功したら、出力にある子のセッションの参照（なければ claude agents --json で ${nodeId} の名前の id）を sessionRef に入れて parent_report（requestRef: ${r.requestRef}, outcome: done）。失敗したら、failed と報告する前に claude agents --json でその名前（${nodeId}）の子がいないことを確かめてから、outcome: failed と reason で報告する（いれば、その id を sessionRef に入れて outcome: done）`,
+            next: `touryou:run-request の skill に従い、command を、skill の script でそのまま 1 回だけ実行する（書き換えない）。成功したら、出力にある子のセッションの参照（なければ、セッションの一覧で ${nodeId} の名前の id）を sessionRef に入れて parent_report（requestRef: ${r.requestRef}, outcome: done）。失敗したら、failed と報告する前に、セッションの一覧でその名前（${nodeId}）の子がいないことを確かめてから、outcome: failed と reason で報告する（いれば、その id を sessionRef に入れて outcome: done）`,
           },
         };
       }
@@ -275,7 +275,7 @@ export function createParentRequestHandlers(deps: ParentRequestHandlerDeps) {
         return fail(
           "noSessionRef",
           `ノード ${nodeId} の子のセッションの参照が記録にない（起動の報告に sessionRef がなかった）`,
-          `claude agents --json で、名前が ${nodeId} のセッションの id を探し、parent_report（requestRef: ${r.requestRef}, outcome: done）の sessionRef として返す。コマンドは組まない・実行しない（touryou が、その id で、command つきの依頼を作り直す。そのあと parent_request を呼ぶ）`,
+          `touryou:run-request の skill に従い、セッションの一覧で、名前が ${nodeId} のセッションの id を探し、parent_report（requestRef: ${r.requestRef}, outcome: done）の sessionRef として返す。コマンドは組まない・実行しない（touryou が、その id で、command つきの依頼を作り直す。そのあと parent_request を呼ぶ）`,
           `見つからなければ、parent_report（requestRef: ${r.requestRef}, outcome: failed）の reason に「名前が ${nodeId} のセッションが見つからない」と書く`,
         );
       }
@@ -294,7 +294,7 @@ export function createParentRequestHandlers(deps: ParentRequestHandlerDeps) {
           command,
           next:
             r.kind === "remove"
-              ? `${NEXT_SIMPLE(r)}。claude agents --json に、名前が ${r.nodeId} のセッションがもうなければ（止めた時点で消えている）、実行せずに outcome: done と reason に「一覧にない」と書いて報告する`
+              ? `${NEXT_SIMPLE(r)}。セッションの一覧に、名前が ${r.nodeId} のセッションがもうなければ（止めた時点で消えている）、実行せずに outcome: done と reason に「一覧にない」と書いて報告する`
               : NEXT_SIMPLE(r),
         },
       };

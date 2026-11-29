@@ -128,7 +128,7 @@ describe("CLI の子の起動時の整合（落ちた時点ごとの回復）", 
         (i) =>
           i.nodeId === "a" &&
           i.kind === "stopIncomplete" &&
-          (i.summary ?? "").includes("claude stop"),
+          (i.summary ?? "").includes("touryou:run-request"),
       ),
     ).toBe(true);
     await d2.stop();

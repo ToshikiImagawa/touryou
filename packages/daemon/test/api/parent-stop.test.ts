@@ -173,7 +173,7 @@ describe("2 段の停止", () => {
     expect(slept).toBe(12); // 60 秒 / 5 秒
     expect(s.ok && s.value.state).toBe("stopIncomplete");
     expect(s.ok && s.value.state === "stopIncomplete" && s.value.delegation).toContain(
-      "claude stop",
+      "touryou:run-request",
     );
     expect(r.stateOfA()).toBe("stopIncomplete");
     const req = await r.call("parent.request", { nodeId: "a" });
@@ -613,13 +613,14 @@ describe("削除の依頼の作り直し・最後の動きの下限・コマン�
     ).toHaveLength(1);
   });
 
-  it("claude stop・rm の next に、claude agents --json で id を確かめてから実行することを書く", async () => {
+  it("claude stop・rm の next に、run-request の skill に従い、一覧で id を確かめてから実行することを書く（コマンドの具体は書かない）", async () => {
     const r = rig();
     await r.launched();
     const seq = r.ev("a", { type: "stop", mode: "immediate" });
     await r.adapter.stop("a", { mode: "immediate", stopSeq: seq });
     const q = await r.call("parent.request", { nodeId: "a" });
-    expect(q.value?.next).toContain("claude agents --json");
+    expect(q.value?.next).toContain("touryou:run-request");
+    expect(q.value?.next).not.toContain("claude agents");
     expect(q.value?.next).toContain("名前が a");
   });
 

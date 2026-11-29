@@ -482,7 +482,7 @@ export function createRuntimeHandlers(deps: RuntimeHandlerDeps) {
               return fail(
                 "stopFailed",
                 `配下の子の停止を確認できない: ${unconfirmed.join("、")}`,
-                "子ごとに、親のセッションで claude stop を実行したか確かめ、node_confirmStopped で宣言する",
+                "子ごとに、親のセッションで touryou:run-request の skill に従って止めたか確かめ、node_confirmStopped で宣言する",
                 "そのあと、このノードを node_stop で止め直す",
               );
             }

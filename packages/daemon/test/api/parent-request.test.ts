@@ -171,7 +171,7 @@ describe("CLI の子のアダプタ: 起動は親への依頼", () => {
     expect(s.ok).toBe(false);
     if (!s.ok) {
       expect(s.error.code).toBe("notSupported");
-      expect(s.error.cause).toContain("claude agents --json");
+      expect(s.error.cause).toContain("touryou:run-request");
     }
     expect(r.log.state().nodes.find((x) => x.id === "a")?.state).toBe("stopping");
     expect(r.adapter.has("a")).toBe(true);

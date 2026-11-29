@@ -102,18 +102,19 @@ CLI の子は、親のセッション（統合）が Bash で `claude` のコマ
 
 - **plugin の設定では入れられない**: plugin が持てる `settings.json` は、既定の agent などに限られ、許可（`permissions`）は入れられない（Claude Code の plugin の仕様）。そこで、利用者の settings に足してもらう。
 - 足す場所: 自分だけなら、利用者の設定の置き場の `settings.json`（全部のプロジェクト。ふつうは `<H>/.claude/settings.json`。`CLAUDE_CONFIG_DIR` を使っているなら、そのディレクトリの下の `settings.json`）か、作業するリポジトリの `.claude/settings.local.json`。
-- 勧める中身（`permissions.allow` に足す。すでにある項目は残す）。**Bash で勧めるのは、`claude stop` と `claude agents --json` だけ**:
+- 勧める中身（`permissions.allow` に足す。すでにある項目は残す）。**Bash で勧めるのは、依頼を実行する script だけを許す 1 行**（`touryou:run-request` の skill が使う `run-request.sh`。形を確かめて、`claude agents --json`・`claude stop`・`claude rm`・起動の 4 つの形だけを実行する。`<script の絶対パス>` は、plugin の置き場の `skills/run-request/run-request.sh` の絶対パス）:
 
   ```json
   {
     "permissions": {
       "allow": [
-        "Bash(claude agents --json)",
-        "Bash(claude stop:*)"
+        "Bash(<script の絶対パス>:*)"
       ]
     }
   }
   ```
+
+  - **許可の書き方は、まだ確かめていない（未確認）**: `Bash(<絶対パス>:*)` の前方一致が効くか、`${CLAUDE_PLUGIN_ROOT}` を `permissions.allow` に書いて展開されるか、plugin の置き場が版ごとに変わるとき（版を上げるたび）に書き直しが要るか。確かめるまでは、足したあとに `/permissions` で入ったかを見て、確認の画面が減らなければ、足さずに毎回の確認で目で見る。
 
 - 親（統合）のセッションで、読むだけの TouRyou の道具も確認なしにしてよい（任意）。足すのは次の 7 つだけ（plugin から入れた親の道具の名前。`whoami`・`inbox_fetch`・`tree_list`・`node_capabilities`・`decision_get`・`report_get`・`node_reclaimPreview`）:
 
@@ -144,7 +145,7 @@ CLI の子は、親のセッション（統合）が Bash で `claude` のコマ
     - 「Yes, and don't ask again for: cd *」: 以後、`cd` で始まれば `&&` のあとに何がつながっても確認なしで通ってしまう（起動・停止・削除以外の任意のコマンドも通る）。
     - 「Yes, and switch to auto mode」: 以後の操作がすべて確認なしになる。
     - 「Yes, allow reading from … from this project」: 範囲外の読み取りまで黙って許してしまう。
-    理由は、TouRyou の依頼のコマンド（`(cd <作業ツリー> && claude …)`・`claude stop`・`claude rm`・`claude agents --json`）だけを、毎回、目で見て通すため。減らしたいときは、下の「`permissions.allow` に足す」の 2 つだけを足す（`cd *` などの広い許可は足さない）。
+    理由は、TouRyou の依頼のコマンド（`(cd <作業ツリー> && claude …)`・`claude stop`・`claude rm`・`claude agents --json`）だけを、毎回、目で見て通すため。減らしたいときは、上の script だけを許す 1 行を足す（`cd *` などの広い許可は足さない）。
   - 変数を含むコマンドは「A variable in this command can't be checked before it runs」の確認が、許可の一覧があっても出る。TouRyou の依頼のコマンドは、変数のない形にしてある。書き換えないで実行する。
   - 足したあとは、Claude Code の `/permissions` で、入ったかを確かめられる。
 
@@ -152,7 +153,7 @@ CLI の子は、親のセッション（統合）が Bash で `claude` のコマ
 - 子の範囲のコマンド（`allowedCommands`）は、2 語以上で書く（`git status`・`git add`・`git commit`・`pnpm test` など）。`git`・`node` のような 1 語だけのものや、`;`・`>`・引用符などを含むものがあると、子の起動の依頼が `invalidScope` で失敗する（前方一致で何でも通ってしまうため）。`bash`・`node`・`npx`・`npm exec`・`pnpm dlx`・`git config`・`find -exec` など任意のコードを動かせる形と、スクリプトの名前のない `pnpm run` も同じく失敗する（`pnpm run build` のように書く）。`yarn <スクリプト>` は `run` がなくてもスクリプトを動かすので、`yarn` で 2 語のコマンドを許すときは、それがスクリプトの名前でないことを確かめる。子に `git add`・`git commit` をさせたいときは、根の範囲（`rootScope`）と子の範囲の両方に入れておく（子の範囲は根の範囲の内側でないと、子の起動が `scopeNotSubset` で失敗する。子の範囲に入れないと、子は確認なしで断られる）。根の範囲を直したら、daemon を起動し直す（`config.json` は起動のときだけ読む）。
 - 利用者や作業するリポジトリの settings にある許可（`permissions.allow`）は、子も受け継ぐと見ている（推測）。広い許可を置いていると、子もそれを使える。
 
-定型文: 「CLI の子の停止と状態の確かめのたびに許可の確認が出ます。減らしたいときは、ご自分の Claude Code の settings の permissions.allow に、次の 2 つを足してください。起動（`claude --bg`）と削除（`claude rm`）は、任意の旗の起動や成果を捨てる削除も通ってしまうので、足さずに、毎回の確認で目で見ることを勧めます。」
+定型文: 「CLI の子の起動・停止・削除・状態の確かめのたびに許可の確認が出ます。減らしたいときは、ご自分の Claude Code の settings の permissions.allow に、依頼を実行する script だけを許す 1 行を足してください（script は、依頼の形を確かめて、決まった 4 つの形だけを実行します。許可の書き方が効くかは、まだ確かめていません）。`claude --bg:*` や `claude rm:*` を直接許すのは、任意の旗の起動や成果を捨てる削除も通ってしまうので、勧めません。」
 
 
 ## 版が変わり、常駐しているとき

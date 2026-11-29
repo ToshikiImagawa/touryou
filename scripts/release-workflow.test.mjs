@@ -133,6 +133,7 @@ test("release: zip の許可リストは、plugin/ に置いた配るファイ�
   assert.ok(files.includes("scripts/touryou-mcp-shim.sh"));
   assert.ok(files.includes("scripts/install-runtime.sh"));
   assert.ok(files.includes("scripts/runtime-version-notice.sh"));
+  assert.ok(files.includes("skills/run-request/run-request.sh"));
   for (const f of files) assert.match(f, allow, f);
   for (const f of [
     "bin/other.sh",

@@ -9,6 +9,7 @@
 | skill | `integrator` | 統合ノードの手順。子の作成・追加指示・受理と差し戻し・範囲拡張の判定・回収。使うツールは `mcp__node__*`（統合ロールの全ツールを説明している） |
 | skill | `child` | 子ノードの手順。進捗・判断・範囲外の申告・完了の報告・範囲拡張の要求（子ロールの全ツールを説明している） |
 | skill | `adopt` | すでにある作業ツリーと、そこで動くセッションを、子として採用する手順（`node_adopt` → セッションで `/mcp` の Reconnect → `child_bind`）。下の「既存の作業ツリーを子として採用する」 |
+| skill | `run-request` | 親（統合ノード）が、TouRyou の依頼（子の起動・停止・削除・一覧の確認。`claude --bg`・`claude stop`・`claude rm`・`claude agents --json`）を、同梱の script（`plugin/skills/run-request/run-request.sh`。`check`・`run`）で、形を確かめてから実行する手順（#290）。通す形は daemon が作る 4 つだけ（`&&`・変数・`stop` に付けた `--discard-unpushed` などは断る）。対象は実装・統合・merge の子（レビュー・調査はサブエージェント）。script だけを許す 1 行の許可（`/touryou:setup`）の書き方は **未確認**（`Bash(<絶対パス>:*)` の前方一致・`${CLAUDE_PLUGIN_ROOT}` の展開・版ごとに置き場が変わるときの書き直し）。形の試験は `packages/daemon/test/sdk/run-request-script.test.ts`（daemon が作る文は通し、断る形の一部は daemon の範囲の検査 `evaluateScope` にも同じ入力を通して揃える） |
 | サブエージェント | `reviewer` | 実装（`base..head`）を、受け入れ基準と最終計画に照らして、基準ごとに根拠を確かめ、受理・差し戻しの材料を返す読み取り専用の担当（`plugin/agents/reviewer.md`）。下の「サブエージェント（`plugin/agents/`）」 |
 | サブエージェント | `investigator` | 調べれば分かる問いを、コードと文書を読んで、根拠つきで答える読み取り専用の担当（`plugin/agents/investigator.md`） |
 | サブエージェント | `ui-reviewer` | 状態画面の変更を、見た目と操作（明暗・幅・言語・キーボード・動き）の面から、差分と見本・決めを読んで must・should・nit の材料にする読み取り専用の担当（`plugin/agents/ui-reviewer.md`） |

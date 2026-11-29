@@ -60,7 +60,7 @@ export const cliUnsupported = (what: string): Failure =>
   failure(
     "notSupported",
     `CLI の子の${what}は、いまの版では使えない（親への依頼の形に置き換える途中。停止・削除は次の版）`,
-    "親のセッションで、claude stop <子のセッション> を実行し、node_confirmStopped で止めたと宣言する",
+    "親のセッションで、touryou:run-request の skill に従って子のセッションを止め、node_confirmStopped で止めたと宣言する",
     "Desktop の子（設定 childRuntime: desktop）を使う",
   );
 
@@ -255,8 +255,8 @@ export class ParentRequestCliAdapter implements RuntimeAdapter {
         ok: false,
         error: failure(
           "notSupported",
-          `起動の報告がまだない（親が claude --bg を実行したあとかもしれない）。親に claude agents --json で確かめてもらう。対象ノード: ${nodeId}`,
-          "動いていれば、親が claude stop で止め、起動の依頼に parent_report（outcome: done と sessionRef）を報告し、node_confirmStopped で宣言する",
+          `起動の報告がまだない（親が起動を実行したあとかもしれない）。親に、touryou:run-request の skill に従って、セッションの一覧で確かめてもらう。対象ノード: ${nodeId}`,
+          "動いていれば、親が skill に従って止め、起動の依頼に parent_report（outcome: done と sessionRef）を報告し、node_confirmStopped で宣言する",
           "動いていなければ、起動の依頼に parent_report（outcome: failed）を報告してから、node_stop で止め直す",
         ),
       };

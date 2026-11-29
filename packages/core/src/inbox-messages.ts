@@ -16,8 +16,8 @@ export type Lang = (typeof LANGS)[number];
 /** 知らせの文の表。鍵は小文字で始まる英数字。ja は、これまでの summary と同じ文にする。 */
 export const INBOX_MESSAGES = {
   stall: {
-    ja: "子 {node} は止まっているかもしれない（{minutes} 分、報告も道具の使用の記録もない）。親は claude agents --json で状態を確かめて parent_report の agentState で報告するか、人に attach を頼む",
-    en: "Child {node} may be stuck ({minutes} min with no report and no tool use). The parent checks with claude agents --json and reports agentState with parent_report, or asks a person to attach",
+    ja: "子 {node} は止まっているかもしれない（{minutes} 分、報告も道具の使用の記録もない）。親は touryou:run-request の skill に従ってセッションの状態を確かめ、parent_report の agentState で報告するか、人に attach を頼む",
+    en: "Child {node} may be stuck ({minutes} min with no report and no tool use). The parent checks the session state following the touryou:run-request skill and reports agentState with parent_report, or asks a person to attach",
   },
   stopConfirmed: {
     ja: "停止を確認した（{outcome}）",
@@ -52,8 +52,8 @@ export const INBOX_MESSAGES = {
     en: "Stop failed: {cause}",
   },
   stopDelegated: {
-    ja: "親に claude stop を依頼した: parent_request で文を受け取り、Bash で実行して parent_report で報告する（daemon が作業ツリーのプロセスを確かめてから stopped にする）。対象ノード: {node}",
-    en: "Asked the parent to run claude stop: get the command with parent_request, run it in Bash, and report with parent_report (the daemon marks it stopped after checking the worktree's processes). Target node: {node}",
+    ja: "親にセッションの停止を依頼した: touryou:run-request の skill に従い、parent_request で文を受け取り、skill の script で実行して parent_report で報告する（daemon が作業ツリーのプロセスを確かめてから stopped にする）。対象ノード: {node}",
+    en: "Asked the parent to stop the session: follow the touryou:run-request skill, get the command with parent_request, run it with the skill's script, and report with parent_report (the daemon marks it stopped after checking the worktree's processes). Target node: {node}",
   },
   rejectNoSubscription: {
     ja: "子 {node} は差し戻したが、いま購読がないので、指示がすぐには届かない。子のセッションが動いているか確かめる",
@@ -175,8 +175,8 @@ export const INBOX_MESSAGES = {
     en: "Child {node}'s token expired (unused for too long). Resume the child or create it again",
   },
   restartStopCheck: {
-    ja: "daemon の再起動で、停止の猶予の調べが途中で終わった。親に claude stop を依頼した: parent_request で文を受け取り、Bash で実行して parent_report で報告する（daemon が作業ツリーのプロセスを確かめてから stopped にする）。対象ノード: {node}",
-    en: "A daemon restart cut short the check during the stop grace period. Asked the parent to run claude stop: get the command with parent_request, run it in Bash, and report with parent_report (the daemon marks it stopped after checking the worktree's processes). Target node: {node}",
+    ja: "daemon の再起動で、停止の猶予の調べが途中で終わった。親にセッションの停止を依頼した: touryou:run-request の skill に従い、parent_request で文を受け取り、skill の script で実行して parent_report で報告する（daemon が作業ツリーのプロセスを確かめてから stopped にする）。対象ノード: {node}",
+    en: "A daemon restart cut short the check during the stop grace period. Asked the parent to stop the session: follow the touryou:run-request skill, get the command with parent_request, run it with the skill's script, and report with parent_report (the daemon marks it stopped after checking the worktree's processes). Target node: {node}",
   },
   violation: {
     ja: "範囲違反（フックが拒んだ・{reason}）: {subject}",
