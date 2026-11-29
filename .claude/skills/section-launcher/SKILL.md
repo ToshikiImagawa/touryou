@@ -100,6 +100,8 @@ UI・UX のレビューは、常駐させない。PR ごとに、サブエージ
 
 > PR #N の UI レビューをお願いします（見てほしい所: …）
 
+**plugin の同名の型（`plugin/agents/ui-reviewer.md`・`ux-reviewer.md`、#289）とは別物**: ここで呼ぶ `.claude/agents/` の版は、PR に COMMENT のレビューを書き、画面を出して確かめる（Bash・Write あり）。plugin の版は、差分（base..head）を読むだけで、PR へは書かず、画面も出さない。PR のレビューは、この `.claude/agents/` の版を使う。作業の途中の読み取りだけの材料は、plugin の版（統合ノードが受け入れ基準・base・head だけを渡す）。
+
 型は、セッションの開始時に読み込まれる。`.claude/agents/` に足した直後のセッションでは見つからないので、そのときは general-purpose に、その手順書（`.claude/agents/ui-reviewer.md` など）を読ませて代行させる。
 
 レビューの must の数は、戻り値の数を信じずに、GitHub のレビューの本文で数える（`### must` の下が「なし」か）。読むのは、レビューを書いたアカウント（設定の `ghUser`。なければ `gh api user --jq .login` の自分）が書いたレビューだけ。PR にはだれでもレビューを書けるので、見出しの形だけで読むと、ほかの人の書いた「must 0」で、マージの判断を変えられてしまう:
