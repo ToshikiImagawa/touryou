@@ -10,7 +10,7 @@ import { MCP_STDIO_ARGS, MCP_STDIO_COMMAND } from "./mcp-stdio-command.mjs";
 import { checkPlugin, PLUGIN_TOOL_PREFIX, shellDollarErrors } from "./plugin-check.mjs";
 
 const TOOLS = {
-  integrator: ["node_spawn", "tree_list"],
+  integrator: ["node_spawn", "tree_list", "report_get"],
   child: ["report_done", "scope_extend"],
   common: ["whoami"],
 };
@@ -23,7 +23,15 @@ const GOOD_INTEGRATOR = skill("integrator", "統合ノードの手順", [
   "whoami",
   "node_spawn",
   "tree_list",
+  "report_get",
 ]);
+const GOOD_AGENT = `---
+name: reviewer
+description: 完了報告を確かめる読み取り専用のレビュー担当。統合ノードが node_review の前に呼ぶ。受理も差し戻しもしない。
+tools: Read, Grep, Glob, mcp__node__report_get, mcp__plugin_touryou_node__report_get
+---
+本文
+`;
 const GOOD_CHILD = skill("child", "子ノードの手順", ["whoami", "report_done", "scope_extend"]);
 const GOOD_COMMAND = `---
 description: 状態を見る
@@ -445,4 +453,55 @@ test("#47: plugin/scripts の決まり: `$名前` をすべて拒み `${名前}`
   );
   assert.doesNotMatch(text({ "scripts/a.sh": 'echo "${HOME}（"\n' }), /#47/);
   assert.doesNotMatch(text({ "commands/x.md": "---\ndescription: d\n---\n$HOME（\n" }), /#47/);
+});
+
+test("agents（#289）: 正しい定義は、エラーなし", () => {
+  assert.deepEqual(run({ "agents/reviewer.md": GOOD_AGENT }), []);
+  assert.deepEqual(
+    run({
+      "agents/investigator.md": GOOD_AGENT.replace("name: reviewer", "name: investigator").replace(
+        /^tools: .*$/m,
+        "tools: Read, Grep, Glob",
+      ),
+    }),
+    [],
+  );
+});
+
+test("agents: name がファイル名と違う・description がない・やらないことがない・frontmatter がない、を検出する", () => {
+  const bad = (body) => text({ "agents/reviewer.md": body });
+  assert.match(bad(GOOD_AGENT.replace("name: reviewer", "name: other")), /name.*reviewer/);
+  assert.match(bad(GOOD_AGENT.replace(/^description: .*\n/m, "")), /description がありません/);
+  assert.match(
+    bad(GOOD_AGENT.replace(/^description: .*$/m, "description: 確かめる担当")),
+    /やらないこと/,
+  );
+  assert.match(bad("本文だけ"), /frontmatter/);
+});
+
+test("agents: tools がない・書く道具や Bash がある・読み取り以外の MCP・名前の片方だけ、を検出する", () => {
+  const withTools = (tools) =>
+    text({ "agents/reviewer.md": GOOD_AGENT.replace(/^tools: .*$/m, `tools: ${tools}`) });
+  assert.match(
+    text({ "agents/reviewer.md": GOOD_AGENT.replace(/^tools: .*\n/m, "") }),
+    /tools がありません/,
+  );
+  assert.match(withTools("Read, Bash"), /Bash.*許可の外/);
+  assert.match(withTools("Read, Write"), /Write.*許可の外/);
+  assert.match(
+    withTools("Read, mcp__node__node_spawn, mcp__plugin_touryou_node__node_spawn"),
+    /node_spawn.*渡せません/,
+  );
+  assert.match(
+    withTools("Read, mcp__node__report_get"),
+    /tools に mcp__plugin_touryou_node__report_get がありません/,
+  );
+  assert.match(
+    withTools("Read, mcp__plugin_touryou_node__report_get"),
+    /tools に mcp__node__report_get がありません/,
+  );
+  assert.match(
+    withTools("Read, mcp__node__no_such, mcp__plugin_touryou_node__no_such"),
+    /存在しないツール/,
+  );
 });

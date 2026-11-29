@@ -9,6 +9,8 @@
 | skill | `integrator` | 統合ノードの手順。子の作成・追加指示・受理と差し戻し・範囲拡張の判定・回収。使うツールは `mcp__node__*`（統合ロールの全ツールを説明している） |
 | skill | `child` | 子ノードの手順。進捗・判断・範囲外の申告・完了の報告・範囲拡張の要求（子ロールの全ツールを説明している） |
 | skill | `adopt` | すでにある作業ツリーと、そこで動くセッションを、子として採用する手順（`node_adopt` → セッションで `/mcp` の Reconnect → `child_bind`）。下の「既存の作業ツリーを子として採用する」 |
+| サブエージェント | `reviewer` | 子の完了報告を、受け入れ基準ごとに根拠を確かめ、受理・差し戻しの材料を返す読み取り専用の担当（`plugin/agents/reviewer.md`）。下の「サブエージェント（`plugin/agents/`）」 |
+| サブエージェント | `investigator` | 調べれば分かる問いを、コードと文書を読んで、根拠つきで答える読み取り専用の担当（`plugin/agents/investigator.md`） |
 | コマンド | `start` | 接続の確認（`mcp__node__whoami`）と、daemon の起動の案内。接続（統合セッションの MCP）は plugin の `.mcp.json` が stdio で済ませる（環境変数は要らない）。失敗の理由（`[touryou mcp] …`）ごとの直し方を示す |
 | コマンド | `setup` | 配布物（macOS の arm64）を、plugin の中の script（`scripts/install-runtime.sh`。1 回の承認）で、GitHub Release から `curl`（認証なし）で取得し、sha256 が一致したときだけ、`$HOME` の下の `.touryou` に展開して `current` を付け替える。続けて設定（1 回）と常駐の登録（1 回）。承認の確認は約 3 回。auto モード（権限の自動判定）では、ほとんど出ない見込み（推測。checklist の Q7）。自動判定で止められたら、出た文面を伝えて手で許可する。チャットでの「はい」（常駐の同意・`--yes` の前）は、auto モードでも必ず取る。詳細は `plugin/commands/setup.md` |
 | コマンド | `status` | 木と受信箱の読み取りだけの要約 |
@@ -51,6 +53,35 @@ touryou のリポジトリで開発する人へ: このリポジトリの中で 
   - **公開の直後**: Release のあと、marketplace.json の反映（自動の PR のマージと `marketplace-v<版>` の tag 付け）が済むまで、新しい版は見えない。v0.1.6 では、公開から反映まで約 1 時間 40 分あいた。反映を待ってから、もう一度実行する（手順は [`docs/release.md`](release.md) の 5・5-a）。
   - **marketplace が tag に固定されている**: `claude plugin marketplace list` の Source に `@marketplace-v<版>` と出るときは、`update` がその古い tag を取り直すだけで、上がらない。user の設定（既定は `$HOME/.claude/settings.json`）の `extraKnownMarketplaces.touryou.source` に `"ref": "marketplace-v<新しい版>"` を足し（新しい版は、GitHub の Releases で調べる）、`claude plugin marketplace add "comcreate/touryou#marketplace-v<新しい版>"` をし直す。手順は [`docs/release.md`](release.md) の「手で marketplace を足した人には、project の固定が効かない」。
   - **project スコープの plugin**: `--scope user` の更新では上がらない（user スコープの plugin だけが上がる）。project スコープで入れた plugin は、その project の中で、`--scope project` を付けて更新する（この値は、`claude plugin update --help` で確かめる。**未確認**）。
+
+## サブエージェント（`plugin/agents/`）
+
+plugin の構成は、`skills/<名前>/SKILL.md`（手順）・`commands/<名前>.md`（呼び出し）・`agents/<名前>.md`（サブエージェント。#289）・`hooks/`・`scripts/`・`.mcp.json`。`touryou:run-request`（#290）など、あとから足すものも、この並びに置く。`agents/` に足すときの決め:
+
+- **ファイル名と `name` を同じにする**（`reviewer.md` の `name: reviewer`。呼ぶ名前は `touryou:reviewer`）。frontmatter の値は 1 行で書く（複数行は検査が読めない）。
+- **`tools` を必ず書く**（書かないと、親のすべての道具が使える）。最小権限にする: 組み込みは読み取りの `Read`・`Grep`・`Glob` だけ。`Bash`・`Write`・`Edit` と、木や子を変える MCP の道具（`node_review`・`node_spawn`・`node_send` など）は渡さない。MCP の道具は読み取りの `report_get`・`decision_get`・`tree_list` だけで、`mcp__node__X` と `mcp__plugin_touryou_node__X` を対にして書く（commands の `allowed-tools` と同じ。`node scripts/plugin-check.mjs` の検査＝`pnpm validate:plugin` が、名前の実在・許可の外・片方だけを拒む）。権限を広げるときは、検査の許可の一覧（`AGENT_BUILTIN_TOOLS`・`AGENT_MCP_TOOLS`）と、この節を同時に直す。
+- **`description` に、呼ぶ場面と、やらないこと（「…しない」）を書く**（検査は「しない」の有無を見る）。呼び出し側のモデルは、`description` を見て起動を決める。
+- 絶対パス・利用者の場所は書かない（NFR_012。plugin 全体の検査）。
+
+### `node_review` との接続（reviewer）
+
+`node_review` を呼べるのは、子の直接の親だけで、判定（`accept`・`reject`）はサブエージェントに任せない。reviewer は、判定の **材料** だけを返す。
+
+```text
+親（統合ノード）                         reviewer（読み取り専用）
+  │ 子が done（受信箱に完了報告）
+  │ ── nodeId・ref・作業ツリーの場所 ─▶ report_get(ref) で、基準ごとの根拠を読む
+  │                                      作業ツリーで、根拠のコード・文書・試験を読む
+  │ ◀── 基準ごとの判定の表・提案・未確認 ──┘
+  │ 材料を読み、判定する
+  └─ node_review(accept) か node_review(reject, feedback)
+```
+
+1. 親は、子が `done` になったら、受信箱の完了報告の `ref`・子のノード ID（短縮しない）・子の作業ツリーの場所を渡して `touryou:reviewer` を起動する。
+2. reviewer は、`report_get` で報告を読み、受け入れ基準ごとに、根拠が実在し中身が合うかを作業ツリーで確かめ、「根拠あり／弱い／なし／未確認」の表と、受理・差し戻しの提案を返す。`feedback` にそのまま使える、直してほしい点の箇条書きも返す。実行していない試験・ビルドは「未確認」と書く（reviewer は、コマンドを実行しない）。
+3. 親が、表を読んで `node_review` で判定する。根拠のない完了は受理しない（`integrator` の skill）。実際の試験・ビルドの確認は、親（統合）が行う。
+
+investigator は、判定には関わらない。子に任せる前の事実確認や、調べれば分かる問いに答える（呼ぶ側が、結果を使って指示・判断を決める）。人が決めることは、決めずに「人に聞くこと」として返す。
 
 ## 使う順序
 

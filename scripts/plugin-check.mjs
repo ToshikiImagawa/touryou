@@ -201,6 +201,64 @@ const checkMcp = (json) => {
   return errors;
 };
 
+/**
+ * plugin/agents/*.md（サブエージェントの定義。#289）の検査。最小権限のため、tools（1 行）は必須で、
+ * 組み込みは読み取りの `Read`・`Grep`・`Glob` だけ。MCP の道具は、読み取りの `AGENT_MCP_TOOLS` だけで、
+ * `mcp__node__X` と `mcp__plugin_touryou_node__X` を対にして書く（commands の allowed-tools と同じ）。
+ * description には、呼ぶ場面と、やらないこと（「しない」）を書く。
+ */
+export const AGENT_BUILTIN_TOOLS = ["Read", "Grep", "Glob"];
+export const AGENT_MCP_TOOLS = ["report_get", "decision_get", "tree_list"];
+const checkAgent = (file, at, knownTools) => {
+  const errors = [];
+  const parsed = frontmatter(readFileSync(file, "utf8"));
+  if (parsed === undefined) return [`${at}: frontmatter（---）がありません`];
+  for (const key of parsed.multiline) {
+    errors.push(
+      `${at}: frontmatter の ${key} は複数行の値です（検出できないので、1 行で書いてください）`,
+    );
+  }
+  const fm = parsed.values;
+  const base = file.split(/[\\/]/).pop().replace(/\.md$/, "");
+  if (fm.name !== base) errors.push(`${at}: name はファイル名（${base}）と同じにしてください`);
+  if (!fm.description) errors.push(`${at}: description がありません`);
+  else if (!fm.description.includes("しない")) {
+    errors.push(`${at}: description に、やらないこと（「…しない」）を書いてください`);
+  }
+  if (!fm.tools) {
+    errors.push(`${at}: tools がありません（書かないと、すべての道具が使える。最小限を書く）`);
+    return errors;
+  }
+  const list = fm.tools.split(",").map((t) => t.trim());
+  const set = new Set(list);
+  for (const t of list) {
+    const m = /^mcp__node__(.+)$/.exec(t);
+    const pm = t.startsWith(PLUGIN_TOOL_PREFIX) ? t.slice(PLUGIN_TOOL_PREFIX.length) : undefined;
+    const mcpName = m?.[1] ?? pm;
+    if (mcpName !== undefined) {
+      if (!knownTools.has(mcpName)) errors.push(`${at}: 存在しないツール ${t}`);
+      else if (!AGENT_MCP_TOOLS.includes(mcpName)) {
+        errors.push(
+          `${at}: ${t} は、サブエージェントに渡せません（読み取りの ${AGENT_MCP_TOOLS.join("・")} だけ）`,
+        );
+      }
+      if (m !== null && !set.has(`${PLUGIN_TOOL_PREFIX}${m[1]}`)) {
+        errors.push(
+          `${at}: tools に ${PLUGIN_TOOL_PREFIX}${m[1]} がありません（plugin から入れたときの名前）`,
+        );
+      }
+      if (pm !== undefined && !set.has(`mcp__node__${pm}`)) {
+        errors.push(`${at}: tools に mcp__node__${pm} がありません`);
+      }
+    } else if (!AGENT_BUILTIN_TOOLS.includes(t)) {
+      errors.push(
+        `${at}: tools の ${t} は、許可の外です（${AGENT_BUILTIN_TOOLS.join("・")} だけ。書く道具・Bash は渡さない）`,
+      );
+    }
+  }
+  return errors;
+};
+
 export function checkPlugin({ pluginDir, tools, forbidden = [] }) {
   const errors = [];
   const rel = (p) => `plugin/${relative(pluginDir, p).split("\\").join("/")}`;
@@ -359,6 +417,14 @@ export function checkPlugin({ pluginDir, tools, forbidden = [] }) {
           errors.push(`${rel(file)}: allowed-tools に mcp__node__${pm} がありません`);
         }
       }
+    }
+  }
+
+  // agents（#289）: 最小権限。tools は必須で、読み取りの道具だけ
+  const agentsDir = join(pluginDir, "agents");
+  if (isDir(agentsDir)) {
+    for (const file of walk(agentsDir).filter((f) => f.endsWith(".md"))) {
+      errors.push(...checkAgent(file, rel(file), known));
     }
   }
 
