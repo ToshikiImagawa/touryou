@@ -93,7 +93,7 @@ export interface DaemonConfig {
   readonly permissions?: PermissionsConfig;
   /**
    * 自動承認してよい規則（`allow` だけ）。読み取りだけのもの（読み取り専用のコマンド・名前を 1 つずつ書いた MCP ツール）に限り、
-   * `permissions.allow` の内側で、`deny`・`ask` に当たらないこと。いまは検査だけで、承認には接続していない（#194 PR2）。
+   * `permissions.allow` の内側で、`deny`・`ask` に当たらないこと。当たる依頼は、daemon が承認する（#248。MCP ツールと、読み取り専用のコマンド）。
    */
   readonly autoApprove?: AutoApproveConfig;
   /**

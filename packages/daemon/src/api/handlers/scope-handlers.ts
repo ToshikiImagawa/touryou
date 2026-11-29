@@ -71,6 +71,18 @@ export interface ScopeHandlerDeps {
    */
   readonly askRules?: Live<readonly string[]>;
   /**
+   * 根の方針の `autoApprove` の規則（`RootPolicy.autoApprove`。#248）。依頼（`scope.extend`）がこの規則に一致し、人間が承認するときと
+   * 同じ検査（`checkApprove`）を通れば、daemon が決定的に承認する（子の `reason` は結果を変えない）。省略すると、自動承認はしない。
+   * 関数で渡すと、そのつど読む（config.reload・policy.ruleChanged で入れ替わった規則が、すぐ効く）。
+   */
+  readonly autoApproveRules?: Live<readonly string[]>;
+  /**
+   * コマンドの依頼の文字列そのものが、作業ツリーの中を探す読み取りだけのコマンドか（フックの #92 と同じ検査）。
+   * 規則は先頭の語の前方一致なので、旗（`find -exec` など）まで読み取り専用かを、承認の前にここで確かめる。
+   * 省略すると、コマンドの依頼は自動承認しない（MCP ツールだけ自動承認の対象になる）。
+   */
+  readonly isReadOnlyCommand?: (nodeId: string, command: string) => Promise<boolean>;
+  /**
    * 「上限にも足して承認」で足す規則が、足したあとの方針の検査を通るか（通らなければ理由。#194 PR4）。
    * 省略すると、規則の長さだけを検査する。
    */
@@ -278,6 +290,38 @@ export function createScopeHandlers(deps: ScopeHandlerDeps) {
     return problem;
   }
 
+  /**
+   * `autoApprove` の規則で、daemon が決定的に承認してよい依頼か（#248）。すべてを満たすときだけ true:
+   * 書き込みでない（`autoApprove` に書き込みの規則は書けない）・`autoApprove` に当たり、deny・ask に当たらない（deny → ask → allow の順）・
+   * コマンドなら、依頼の文字列そのものが読み取り専用の検査を通る・人間が承認するときと同じ検査（`checkApprove`。
+   * 作業ツリーの規則・親の範囲に収まること・MCP の deny・ask）を通る（人間でない判定として検査するので、ask は人間だけ）。
+   * 子の `reason` は、ここでは読まない。
+   */
+  async function autoApprovable(
+    nodeId: string,
+    target: { kind: "write" | "command" | "mcp"; value: string },
+  ): Promise<boolean> {
+    if (target.kind === "write" || deps.autoApproveRules === undefined) return false;
+    const rules = live(deps.autoApproveRules);
+    if (rules.length === 0) return false;
+    const verdict = evaluate(
+      {
+        allow: rules,
+        deny: deps.denyRules === undefined ? [] : live(deps.denyRules),
+        ask: deps.askRules === undefined ? [] : live(deps.askRules),
+      },
+      target.kind === "mcp"
+        ? { kind: "mcp", tool: target.value }
+        : { kind: "command", command: target.value },
+    );
+    if (verdict !== "allow") return false;
+    if (target.kind === "command") {
+      if (deps.isReadOnlyCommand === undefined) return false;
+      if (!(await deps.isReadOnlyCommand(nodeId, target.value).catch(() => false))) return false;
+    }
+    return (await checkApprove({ nodeId, target }, false)) === undefined;
+  }
+
   return {
     "scope.extend": async (req: HandlerRequest<"scope.extend">): Promise<R<"scope.extend">> => {
       const caller = req.caller?.nodeId ?? "";
@@ -304,11 +348,12 @@ export function createScopeHandlers(deps: ScopeHandlerDeps) {
       const early = await earlyRejection(caller, target);
       if (early !== undefined) return early;
       const extensionId = deriveId("ext", caller, req.requestId, "extension");
+      const requested: EventBody = {
+        type: "scope.extensionRequested",
+        payload: { extensionId, nodeId: caller, target, reason },
+      };
       const bodies: EventBody[] = [
-        {
-          type: "scope.extensionRequested",
-          payload: { extensionId, nodeId: caller, target, reason },
-        },
+        requested,
         {
           type: "inbox.added",
           payload: {
@@ -320,6 +365,39 @@ export function createScopeHandlers(deps: ScopeHandlerDeps) {
           },
         },
       ];
+      // `autoApprove` に当たる読み取り専用の依頼は、daemon が決定的に承認する（#248）。承認できなかった（歯止め・記録の失敗など）ときは、
+      // 下の、人間が判定する道に戻す（要求は同じ requestId で記録済みなので、重複しない）。
+      const earlier = log.state().extensions.find((x) => x.extensionId === extensionId);
+      if (earlier !== undefined) {
+        // 同じ要求の再送。自動承認が済んでいれば、アダプタの更新だけをやり直す（冪等）
+        if (earlier.via === "autoApprove") {
+          const failed = applyToAdapter(earlier, extensionId);
+          return failed ?? { ok: true, value: { extensionId } };
+        }
+      } else if (await autoApprovable(caller, target)) {
+        const asked = appendAtomically(log, deps.clock, req.requestId, { nodeId: caller }, [
+          requested,
+        ]);
+        if (!asked.ok) return asked;
+        const system: Actor = { system: true };
+        const autoId = `auto-${extensionId}`;
+        const decided = appendAtomically(log, deps.clock, autoId, system, [
+          {
+            type: "scope.extensionDecided",
+            payload: { extensionId, decision: "approve", granted: target, via: "autoApprove" },
+          },
+        ]);
+        if (decided.ok) {
+          const ext = log.state().extensions.find((x) => x.extensionId === extensionId);
+          if (ext !== undefined) {
+            const failed = applyToAdapter(ext, extensionId);
+            if (failed) return failed;
+            notifyChild(ext, "approve", system, autoId);
+          }
+          return { ok: true, value: { extensionId } };
+        }
+        note(caller, `自動承認を記録できない（人間の判定に回す）: ${decided.error.code}`);
+      }
       const r = appendAtomically(log, deps.clock, req.requestId, { nodeId: caller }, bodies);
       return r.ok ? { ok: true, value: { extensionId } } : r;
     },

@@ -6,14 +6,14 @@ status: "draft"
 sdd-phase: "plan"
 created: "2026-11-22"
 updated: "2026-11-22"
-depends-on: ["design-194"]
+depends-on: []
 tags: ["permissions", "settings", "deny"]
 category: "security"
 ---
 
 # 子の権限管理 決定ログ（人間の settings.json の扱い）案
 
-> 案（`.sdd/task/194/adr-draft-human-settings.md` から、#194 の PR2 で移した）。利用者の回答（判断 2/2、案 C）を反映済み。状態は、親の承認までは draft。設計は [design.md](../task/194/design.md) の § 3.7。
+> 案（#194 の PR2 で、task の下書きから移した）。利用者の回答（判断 2/2、案 C）を反映済み。状態は、親の承認までは draft。元の設計書（`.sdd/task/194/design.md`）は task の整理で残っていない。決定として必要な分は本書に移してあり、現状の挙動は [config.md](../../docs/config.md) にある。
 
 ## 2026-11-22 人間の settings.json は deny だけを常時読み allow は読まない
 

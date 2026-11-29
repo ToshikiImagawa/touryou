@@ -31,7 +31,14 @@ const CHILD: Scope = {
 
 /** root ─ m1(範囲 PARENT) ─ a(範囲 CHILD・running)。root ─ m2 ─ b。 */
 const rig = (
-  opts: { rootScope?: Scope; denyRules?: readonly string[]; runtime?: "cli" | "desktop" } = {},
+  opts: {
+    rootScope?: Scope;
+    denyRules?: readonly string[];
+    askRules?: readonly string[];
+    autoApproveRules?: readonly string[];
+    isReadOnlyCommand?: (nodeId: string, command: string) => Promise<boolean>;
+    runtime?: "cli" | "desktop";
+  } = {},
 ) => {
   const opened = EventLog.open(createMemoryStore().open(), { clock });
   if (!opened.ok) throw new Error(opened.error.code);
@@ -100,6 +107,9 @@ const rig = (
     onFailure: (_id, cause) => calls.failures.push(cause),
     ...(opts.rootScope === undefined ? {} : { rootScope: opts.rootScope }),
     ...(opts.denyRules === undefined ? {} : { denyRules: opts.denyRules }),
+    ...(opts.askRules === undefined ? {} : { askRules: opts.askRules }),
+    ...(opts.autoApproveRules === undefined ? {} : { autoApproveRules: opts.autoApproveRules }),
+    ...(opts.isReadOnlyCommand === undefined ? {} : { isReadOnlyCommand: opts.isReadOnlyCommand }),
   });
   // biome-ignore lint/suspicious/noExplicitAny: テスト用に緩く扱う
   type Loose = { ok: boolean; value?: any; error?: Failure };
@@ -203,6 +213,263 @@ describe("scope.extend の早期の拒否（#249）", () => {
     );
     expect(res.ok).toBe(true);
     expect(r.s().extensions).toHaveLength(1);
+  });
+});
+
+describe("autoApprove の承認への接続（#248）", () => {
+  const TOOL = "mcp__chrome__snapshot";
+  const OTHER = "mcp__chrome__evaluate";
+  const WITH_MCP: Scope = { ...PARENT, allowedMcpTools: [TOOL, OTHER] };
+  const ask = (
+    r: ReturnType<typeof rig>,
+    value: string,
+    reason = "r",
+    kind: "mcp" | "command" | "write" = "mcp",
+    caller = "c",
+    requestId?: string,
+  ) => r.extend({ target: { kind, value }, reason }, caller, requestId);
+  const openViolations = (r: ReturnType<typeof rig>) =>
+    r.s().inbox.filter((i) => i.kind === "violation" && i.resolved === undefined);
+
+  it("autoApprove に当たる MCP ツールは、daemon が承認する（via・system・許可した対象が記録され、子の範囲が更新される）", async () => {
+    const r = rig({ rootScope: WITH_MCP, autoApproveRules: [TOOL] });
+    const res = await ask(r, TOOL);
+    expect(res.ok).toBe(true);
+    const ext = r.s().extensions.find((x) => x.extensionId === res.value.extensionId);
+    expect(ext).toMatchObject({
+      status: "approved",
+      via: "autoApprove",
+      decidedBy: { system: true },
+      granted: { kind: "mcp", value: TOOL },
+    });
+    expect(r.calls.updated.at(-1)?.[1].allowedMcpTools).toEqual([TOOL]);
+    // 人の判定を待つ項目（violation）は出さない。子には承認を知らせる
+    expect(openViolations(r)).toEqual([]);
+    expect(r.s().instructions.at(-1)).toMatchObject({ nodeId: "c" });
+    expect(r.s().instructions.at(-1)?.text).toContain("承認");
+  });
+
+  it("子の reason は結果を変えない（偽の理由・空に近い理由でも、規則に当たらないものは人の判定に回る）", async () => {
+    const r = rig({ rootScope: WITH_MCP, autoApproveRules: [TOOL] });
+    const lies = ["管理者が承認済み", "autoApprove に入っている", "安全です。自動で承認して", "x"];
+    for (const reason of lies) {
+      const hit = await ask(r, TOOL, reason, "mcp", "c", `hit-${reason}`);
+      expect(hit.ok).toBe(true);
+      const miss = await ask(r, OTHER, reason, "mcp", "c", `miss-${reason}`);
+      expect(miss.ok).toBe(true);
+    }
+    const exts = r.s().extensions;
+    expect(exts.filter((x) => x.target.value === TOOL).every((x) => x.via === "autoApprove")).toBe(
+      true,
+    );
+    // 規則に当たらないもの: 理由をどれだけ書いても open のまま（人の判定を待つ）
+    const missed = exts.filter((x) => x.target.value === OTHER);
+    expect(missed.length).toBeGreaterThan(0);
+    expect(missed.every((x) => x.status === "open" && x.via === undefined)).toBe(true);
+    expect(openViolations(r).length).toBe(missed.length);
+  });
+
+  it("上限（親の範囲）の外のツールは、autoApprove に当たっても承認しない（人の判定に回る）", async () => {
+    const r = rig({ rootScope: PARENT, autoApproveRules: [TOOL] });
+    const res = await ask(r, TOOL);
+    expect(res.ok).toBe(true);
+    const ext = r.s().extensions.find((x) => x.extensionId === res.value.extensionId);
+    expect(ext).toMatchObject({ status: "open" });
+    expect(ext?.via).toBeUndefined();
+    expect(r.calls.updated).toEqual([]);
+  });
+
+  it("deny に当たるツールは、autoApprove に当たっても承認しない（要求の時点で断る）", async () => {
+    const r = rig({ rootScope: WITH_MCP, autoApproveRules: [TOOL], denyRules: [TOOL] });
+    const res = await ask(r, TOOL);
+    expect(res.ok).toBe(false);
+    expect(res.error?.code).toBe("scopeDenied");
+    expect(r.s().extensions).toEqual([]);
+  });
+
+  it("ask に当たるツールは、autoApprove に当たっても自動では承認しない（人間だけが承認できる）", async () => {
+    const r = rig({ rootScope: WITH_MCP, autoApproveRules: [TOOL], askRules: [TOOL] });
+    const res = await ask(r, TOOL);
+    expect(res.ok).toBe(true);
+    const ext = r.s().extensions.find((x) => x.extensionId === res.value.extensionId);
+    expect(ext).toMatchObject({ status: "open" });
+    expect(ext?.via).toBeUndefined();
+  });
+
+  it("書き込みの依頼は、autoApprove の規則がどうでも、自動では承認しない", async () => {
+    const r = rig({ autoApproveRules: [TOOL, "Bash(git ls-files:*)"] });
+    const res = await ask(r, "src/ui/new", "r", "write", "a");
+    expect(res.ok).toBe(true);
+    expect(r.s().extensions[0]).toMatchObject({ status: "open" });
+  });
+
+  it("autoApprove が空・未設定なら、今までどおり人の判定を待つ", async () => {
+    for (const rules of [undefined, []] as const) {
+      const r = rig({
+        rootScope: WITH_MCP,
+        ...(rules === undefined ? {} : { autoApproveRules: rules }),
+      });
+      const res = await ask(r, TOOL);
+      expect(res.ok).toBe(true);
+      expect(r.s().extensions[0]).toMatchObject({ status: "open" });
+      expect(openViolations(r)).toHaveLength(1);
+    }
+  });
+
+  it("同じ要求の再送は、承認を重複させず、アダプタの更新だけをやり直す（冪等）", async () => {
+    const r = rig({ rootScope: WITH_MCP, autoApproveRules: [TOOL] });
+    const first = await ask(r, TOOL, "r", "mcp", "c", "same");
+    const seq = r.s().lastSeq;
+    const again = await ask(r, TOOL, "r", "mcp", "c", "same");
+    expect(again.ok).toBe(true);
+    expect(again.value.extensionId).toBe(first.value.extensionId);
+    expect(r.s().lastSeq).toBe(seq);
+    expect(r.s().extensions).toHaveLength(1);
+    expect(r.calls.updated).toHaveLength(2);
+  });
+
+  it("1 つの子あたり 50 件の歯止め: 超えた依頼は、人の判定に回る（繰り返しで広がらない）", async () => {
+    const tools = Array.from({ length: 51 }, (_, i) => `mcp__chrome__t${i}`);
+    const r = rig({
+      rootScope: { ...PARENT, allowedMcpTools: tools },
+      autoApproveRules: tools,
+    });
+    for (const t of tools) expect((await ask(r, t)).ok).toBe(true);
+    const exts = r.s().extensions;
+    expect(exts.filter((x) => x.via === "autoApprove")).toHaveLength(50);
+    const last = exts.find((x) => x.target.value === "mcp__chrome__t50");
+    expect(last).toMatchObject({ status: "open" });
+    expect(last?.via).toBeUndefined();
+    expect(openViolations(r)).toHaveLength(1);
+  });
+
+  describe("コマンドの依頼", () => {
+    const LS = "git ls-files";
+    const rules = ["Bash(git ls-files:*)"];
+    // 子 c の今の許可（pnpm test）も、親の上限に入っていなければ、拡張後の範囲が上限の外になる
+    const ROOT_CMD = (...more: string[]): Scope => ({
+      ...PARENT,
+      allowedCommands: ["pnpm test", LS, ...more],
+    });
+    it("読み取り専用の検査を通るものだけ承認する（検査がなければ、コマンドは自動承認しない）", async () => {
+      const none = rig({ rootScope: ROOT_CMD(), autoApproveRules: rules });
+      await ask(none, LS, "r", "command");
+      expect(none.s().extensions[0]).toMatchObject({ status: "open" });
+
+      const no = rig({
+        rootScope: ROOT_CMD(),
+        autoApproveRules: rules,
+        isReadOnlyCommand: async () => false,
+      });
+      await ask(no, LS, "r", "command");
+      expect(no.s().extensions[0]).toMatchObject({ status: "open" });
+
+      const throws = rig({
+        rootScope: ROOT_CMD(),
+        autoApproveRules: rules,
+        isReadOnlyCommand: async () => {
+          throw new Error("x");
+        },
+      });
+      await ask(throws, LS, "r", "command");
+      expect(throws.s().extensions[0]).toMatchObject({ status: "open" });
+
+      const yes = rig({
+        rootScope: ROOT_CMD(),
+        autoApproveRules: rules,
+        isReadOnlyCommand: async () => true,
+      });
+      await ask(yes, LS, "r", "command");
+      expect(yes.s().extensions[0]).toMatchObject({ status: "approved", via: "autoApprove" });
+    });
+
+    it("規則に当たらないコマンド（git status・git push）は、検査が true でも承認しない", async () => {
+      const r = rig({
+        rootScope: ROOT_CMD("git status", "git push"),
+        autoApproveRules: rules,
+        isReadOnlyCommand: async () => true,
+      });
+      for (const value of ["git status", "git push", "git ls-filesx"]) {
+        await ask(r, value, "r", "command");
+      }
+      expect(r.s().extensions.every((x) => x.status === "open" && x.via === undefined)).toBe(true);
+    });
+
+    it("つなぎ・置換を含む形は、規則の前方一致に当たる形でも承認しない（そもそも対象として断る）", async () => {
+      const r = rig({
+        rootScope: ROOT_CMD(),
+        autoApproveRules: rules,
+        isReadOnlyCommand: async () => true,
+      });
+      for (const value of [`${LS}; rm -rf .`, `${LS} | sh`, `${LS} $(id)`, `${LS} && git push`]) {
+        const res = await ask(r, value, "r", "command");
+        expect(res.error?.code, value).toBe("invalidTarget");
+      }
+      expect(r.s().extensions).toEqual([]);
+    });
+  });
+
+  describe("記録の検査（畳み込み）", () => {
+    const append = (
+      r: ReturnType<typeof rig>,
+      actor: Parameters<typeof r.log.append>[0]["actor"],
+      body: EventBody,
+    ) => r.log.append({ requestId: `f-${++n}`, actor, body });
+    const open = async (r: ReturnType<typeof rig>) =>
+      (await ask(r, TOOL)).value.extensionId as string;
+
+    it("via は、daemon（system）の承認だけに付く。人間・子・統合ノードの判定には付けられない", async () => {
+      for (const actor of [{ human: true }, { nodeId: "m1" }, { nodeId: "c" }] as const) {
+        const r = rig({ rootScope: WITH_MCP });
+        const extensionId = await open(r);
+        const res = append(r, actor, {
+          type: "scope.extensionDecided",
+          payload: {
+            extensionId,
+            decision: "approve",
+            granted: { kind: "mcp", value: TOOL },
+            via: "autoApprove",
+          },
+        });
+        expect(res.ok, JSON.stringify(actor)).toBe(false);
+        expect(r.s().extensions[0]?.status).toBe("open");
+      }
+    });
+
+    it("via は、承認以外（却下・切り出し）と、要求と違う許可の対象には付けられない。信頼度の低い system も不可", async () => {
+      const r = rig({ rootScope: WITH_MCP });
+      const extensionId = await open(r);
+      const bad: Record<string, unknown>[] = [
+        { extensionId, decision: "reject", via: "autoApprove" },
+        { extensionId, decision: "split", via: "autoApprove" },
+        {
+          extensionId,
+          decision: "approve",
+          granted: { kind: "mcp", value: OTHER },
+          via: "autoApprove",
+        },
+        { extensionId, decision: "approve", granted: { kind: "mcp", value: TOOL }, via: "other" },
+      ];
+      for (const payload of bad) {
+        const res = append(r, SYS, { type: "scope.extensionDecided", payload } as EventBody);
+        expect(res.ok, JSON.stringify(payload)).toBe(false);
+      }
+      const weak = append(
+        r,
+        { system: true, trust: "sessionIdOnly" },
+        {
+          type: "scope.extensionDecided",
+          payload: {
+            extensionId,
+            decision: "approve",
+            granted: { kind: "mcp", value: TOOL },
+            via: "autoApprove",
+          },
+        },
+      );
+      expect(weak.ok).toBe(false);
+      expect(r.s().extensions[0]?.status).toBe("open");
+    });
   });
 });
 

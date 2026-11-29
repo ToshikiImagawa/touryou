@@ -6,14 +6,14 @@ status: "draft"
 sdd-phase: "plan"
 created: "2026-11-22"
 updated: "2026-11-22"
-depends-on: ["design-194"]
+depends-on: []
 tags: ["config", "migration", "compatibility"]
 category: "compatibility"
 ---
 
 # 子の権限管理 決定ログ（config の移行と版の組み合わせ）案
 
-> 案（`.sdd/task/194/adr-draft-config-migration.md` から、#194 の PR2 で移した）。状態は、親の承認までは draft。設計は [design.md](../task/194/design.md) の § 4。
+> 案（#194 の PR2 で、task の下書きから移した）。状態は、親の承認までは draft。元の設計書（`.sdd/task/194/design.md`）は task の整理で残っていない。決定として必要な分は本書に移してあり、現状の挙動は [config.md](../../docs/config.md) にある。
 
 ## 2026-11-22 config は追加だけで拡張し rootScope を残して必須のままにする
 

@@ -187,12 +187,18 @@ export type EventBody =
         readonly decision: ExtensionDecision;
         /** 承認（approve）のとき必須: 許可した対象（要求と同じ種類）。却下・切り出しでは付けない。 */
         readonly granted?: ExtensionTarget;
+        /**
+         * 承認の経路（#248）。`autoApprove` は、`autoApprove` の規則に一致した依頼を、daemon（行為者 `system`）が決定的に承認したもの。
+         * 付けられるのは、行為者が `system` の承認（approve）だけ（人間・子・統合ノードの判定には付けられない）。
+         * 人間・統合ノードの判定には付けない（付いていなければ、人が判定したもの）。
+         */
+        readonly via?: "autoApprove";
       };
     }
   | {
       /**
        * 実行中の方針の規則の変更（#194 PR4）。config の方針（基準）に、実行中に足す・外す規則。行為者は人間だけ
-       * （人間でないものは畳み込みで拒否する）。`list: "autoApprove"` は記録だけで、承認には接続しない（PR5）。
+       * （人間でないものは畳み込みで拒否する）。`list: "autoApprove"` は、承認の接続（#248）の規則として使われる。
        * 同じ規則の足しは、すでにあれば何も変えない。ない規則の取り外しも、何も変えない。
        */
       readonly type: "policy.ruleChanged";
@@ -670,6 +676,8 @@ export interface ExtensionRecord {
   readonly decidedBy?: Actor;
   /** 承認したときの、許可した対象。 */
   readonly granted?: ExtensionTarget;
+  /** `autoApprove` の規則で自動承認したものの印（#248）。付いていなければ、人または統合ノードが判定したもの。 */
+  readonly via?: "autoApprove";
 }
 
 export interface ViolationRecord {
@@ -870,6 +878,7 @@ export type FoldFailureCode =
   | "unknownInboxItem"
   | "unknownInstruction"
   | "tooManyOpenExtensions"
+  | "tooManyAutoApproved"
   | "tooManyOpenDecisions"
   | "tooManyReports"
   | "unknownExtension"
@@ -2697,6 +2706,36 @@ function step(d: Draft, raw: unknown): Result<boolean, FoldFailure> {
           `scope.extensionDecided の granted（要求の種類 ${cur.target.kind} と違う）`,
         );
       }
+      // 自動承認の印（#248）は、daemon（system。信頼度の低い報告でないもの）の承認だけに付く。人間・子の判定には付けられない。
+      // 付いたものは、granted が、要求した対象そのものでなければならない（承認の対象を、決定のときに変えられない）。
+      const via = p.via;
+      if (via !== undefined) {
+        if (
+          via !== "autoApprove" ||
+          decision !== "approve" ||
+          !("system" in actor) ||
+          actor.trust !== undefined ||
+          granted === undefined ||
+          granted.kind !== cur.target.kind ||
+          granted.value !== cur.target.value
+        ) {
+          return invalid(
+            seq,
+            "scope.extensionDecided の via（autoApprove は、daemon の承認で、要求した対象そのままのときだけ）",
+          );
+        }
+        const autoApproved = d.extensions.filter(
+          (x) => x.nodeId === cur.nodeId && x.via === "autoApprove",
+        ).length;
+        if (autoApproved >= LIMITS.autoApprovedPerNode) {
+          return reject(
+            seq,
+            "tooManyAutoApproved",
+            `ノード ${cur.nodeId} の自動承認が歯止め（${LIMITS.autoApprovedPerNode} 件）に達している`,
+            "人間（または統合ノード）が判定する",
+          );
+        }
+      }
       d.extensions[i] = freezeRecord({
         ...cur,
         status: EXTENSION_STATUS[decision],
@@ -2704,6 +2743,7 @@ function step(d: Draft, raw: unknown): Result<boolean, FoldFailure> {
         decidedBy: actor,
         decidedAt: raw.at as string,
         ...(granted === undefined ? {} : { granted }),
+        ...(via === undefined ? {} : { via }),
       });
       return commit();
     }

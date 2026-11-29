@@ -6,14 +6,14 @@ status: "draft"
 sdd-phase: "plan"
 created: "2026-11-22"
 updated: "2026-11-22"
-depends-on: ["design-194"]
+depends-on: []
 tags: ["permissions", "scope", "config"]
 category: "security"
 ---
 
 # 子の権限管理 決定ログ（正本と上限の変更の方式）案
 
-> 案（`.sdd/task/194/adr-draft-permissions-source-of-truth.md` から、#194 の PR2 で移した）。状態は、親の承認までは draft。設計は [design.md](../task/194/design.md) の § 3.1〜3.3。
+> 案（#194 の PR2 で、task の下書きから移した）。状態は、親の承認までは draft。元の設計書（`.sdd/task/194/design.md`）は task の整理で残っていない。決定として必要な分は本書に移してあり、現状の挙動は [config.md](../../docs/config.md) にある。
 
 ## 2026-11-22 権限の正本を daemon 側に置き形式を permissions の部分集合にする
 

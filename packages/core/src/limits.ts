@@ -32,6 +32,8 @@ export const LIMITS = {
   extensionTarget: 1024,
   extensionReason: 4 * 1024,
   openExtensionsPerNode: 10,
+  /** `autoApprove` で自動承認した拡張の、ノードあたりの件数の歯止め（#248。超えたら、人間の判定に回す）。 */
+  autoApprovedPerNode: 50,
   /** 実行中に足す方針の規則 1 件の長さの上限（`policy.ruleChanged`）。 */
   policyRule: 1024,
   /** 未回答（open）の判断要求の、ノードあたりの件数（拡張要求の `openExtensionsPerNode` と同じ考え方）。 */

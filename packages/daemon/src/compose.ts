@@ -1704,6 +1704,29 @@ export function createDaemon(config: DaemonConfig, deps: DaemonDeps): Result<Dae
   const rootScope = (): Scope => policyHolder.current().rootScope;
   const denyRules = (): readonly string[] => policyHolder.current().policy.deny;
   const askRules = (): readonly string[] => policyHolder.current().policy.ask;
+  const autoApproveRules = (): readonly string[] => policyHolder.current().policy.autoApprove;
+  /**
+   * 自動承認の前の検査（#248）: コマンドの依頼の文字列そのものが、フックと同じ「作業ツリーの中を探す読み取りだけのコマンド」か。
+   * 作業ツリーが確かめられなければ false（自動承認しない）。
+   */
+  const isReadOnlyCommand = async (nodeId: string, command: string): Promise<boolean> => {
+    try {
+      const tree = await deps.worktree.cwdOf(nodeId);
+      if (tree === undefined) return false;
+      const wt = await realpath(tree);
+      return await isReadOnlySearch(
+        command,
+        wt,
+        wt,
+        resolveHookPath,
+        protectedRoots
+          .filter((r) => !isPathUnder(foldPath(wt), foldPath(r.path)))
+          .map((r) => r.path),
+      );
+    } catch {
+      return false;
+    }
+  };
   /** CLI の子のフックが最後に来た時刻（見張り。メモリだけ）。 */
   const cliHookAt = new Map<string, number>();
   const decideCliHook = async (
@@ -1974,6 +1997,8 @@ export function createDaemon(config: DaemonConfig, deps: DaemonDeps): Result<Dae
       rootScope,
       denyRules,
       askRules,
+      autoApproveRules,
+      isReadOnlyCommand,
       limitRuleProblem,
       ...(config.maxTreeDepth === undefined ? {} : { maxTreeDepth: config.maxTreeDepth }),
       onFailure,
