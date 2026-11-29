@@ -2,10 +2,10 @@
 id: "adr-159-runtime-ownership"
 title: "子ごとの runtime の持ち場 決定ログ"
 type: "adr"
-status: "proposed"
+status: "accepted"
 sdd-phase: "implement"
 created: "2026-11-22"
-updated: "2026-11-22"
+updated: "2026-11-29"
 depends-on: ["design-159-v017"]
 tags: ["runtime"]
 category: "developer-tooling"
@@ -19,7 +19,7 @@ category: "developer-tooling"
 
 - PR1（実装済み）: `runtimeOf`（属性・起動の報告・不明の 3 通り）を core に置き、adopt が `node.created` に `runtime: "cli"` を記録し、見張り（cli-watch）と画面（ui-view）が `runtimeOf` で CLI の子を判定する。
 - PR2a（実装済み）: compose の振り分け（アダプタ・外部の子の判定・CLI の子の判定・引き出しとフックのトークン・bind の文面・フックの受け口）を、子ごとの `nodeRuntimeOf` に直した。不明の子（`runtime` の記録も起動の報告もない）は、設定 `childRuntime`（既定 cli）に従う（利用者の判断 A）。この規則は compose の `nodeRuntimeOf` の 1 箇所にある。単一 runtime の木の挙動は変えていない。
-- PR2b（実装済み）: spawn の `runtime` 引数と opt-in の設定（allowDesktopChildren。許可がなければ `desktopChildNotAllowed`）。決定ごとの根拠は [adr-implementation-gap.md](../task/159/adr-implementation-gap.md)。status は、人の確認が済むまで proposed のまま。
+- PR2b（実装済み）: spawn の `runtime` 引数と opt-in の設定（allowDesktopChildren。許可がなければ `desktopChildNotAllowed`）。決定ごとの根拠は [adr-implementation-gap.md](../task/159/adr-implementation-gap.md)。status は、2026-11-29 に利用者が確認し、accepted にした。
 
 ## 2026-11-22 子の runtime はノードの属性を正とし、spawn の引数は入力にとどめる
 

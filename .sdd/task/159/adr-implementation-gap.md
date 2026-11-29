@@ -30,4 +30,4 @@ ADR の決定は、コードではすべて実装済み。差は、ADR の「実
 
 ## 人の判断が要る点
 
-- ADR の `status`（proposed）を、実装が終わったので accepted にしてよいか（`report_decision` で親に出した）。
+- ADR の `status`（proposed → accepted）: 2026-11-29 に利用者が確認し、accepted にした。
