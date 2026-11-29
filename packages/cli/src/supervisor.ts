@@ -38,8 +38,21 @@ export type SupervisorEntryState =
   | { readonly config: string; readonly state: "unresponsive"; readonly reason: string }
   | { readonly config: string; readonly state: "missing"; readonly reason: string }
   | { readonly config: string; readonly state: "invalid"; readonly reason: string }
-  | { readonly config: string; readonly state: "startFailed"; readonly reason: string }
-  | { readonly config: string; readonly state: "backoff"; readonly reason: string };
+  | {
+      readonly config: string;
+      readonly state: "startFailed";
+      readonly reason: string;
+      /** 連続の失敗の回数と、次に起こしてよい時刻（ms）。状態の書き出し（`supervisor status --json`）が使う。 */
+      readonly failCount: number;
+      readonly nextAt: number;
+    }
+  | {
+      readonly config: string;
+      readonly state: "backoff";
+      readonly reason: string;
+      readonly failCount: number;
+      readonly nextAt: number;
+    };
 
 /** 起動のあと、一度も動いている姿を見ずに落ちた回数と、次に起こしてよい時刻（メモリの中だけ）。 */
 export interface StartFailure {
@@ -187,6 +200,8 @@ export async function reconcile(deps: SupervisorDeps): Promise<SupervisorReport>
         config: item.config,
         state: "backoff",
         reason: `起動直後に落ちる（連続 ${prev.count} 回）。${Math.ceil((prev.nextAt - now) / 1000)} 秒あとまで、起こさない。原因はログ（${logFile}）を見る`,
+        failCount: prev.count,
+        nextAt: prev.nextAt,
       });
       continue;
     }
@@ -202,15 +217,14 @@ export async function reconcile(deps: SupervisorDeps): Promise<SupervisorReport>
       entries.push({ config: item.config, state: "started", pid });
     } catch (e) {
       const count = (prev?.count ?? 0) + 1;
-      deps.failures?.set(item.config, {
-        count,
-        nextAt: now + backoffDelay(count, deps),
-        awaiting: false,
-      });
+      const nextAt = now + backoffDelay(count, deps);
+      deps.failures?.set(item.config, { count, nextAt, awaiting: false });
       entries.push({
         config: item.config,
         state: "startFailed",
         reason: `起動できない（${String(e instanceof Error ? e.message : e)}）`,
+        failCount: count,
+        nextAt,
       });
     }
   }

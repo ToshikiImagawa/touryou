@@ -19,6 +19,7 @@ macOS（arm64）で、`touryou-daemon` を、ログイン時に自動で動か�
 | 登録 | `touryou supervisor register`（設定の検査〔`--check-config`〕を通ったものだけ。実行した場所から上へ探した設定、または `--config <絶対パス>`）。外すのは `unregister`（登録簿の 1 行だけ。daemon・設定・state には触れない） |
 | 見張り | 既定は 30 秒ごと。daemon の窓口が応答すれば（未認証の `GET /v1/whoami` が 401）何もしない。**同じ設定の daemon がすでに動いていれば、起こさない（先勝ち）**。動いていなければ、`daemon.pid` に pid を記録して起こす |
 | 連続失敗の抑制 | 起こしたのに、一度も応答しないまま落ちる設定は、30 秒から倍々（上限 15 分）で、次に起こすまでの間を延ばす。応答が確認できれば、元に戻る。supervisor の出力には `backoff`（理由つき）と出る |
+| 状態の書き出し | 1 周ごとに、`<H>/.touryou/supervisor-state.json`（0600）へ、設定のパスと `backoff`・`startFailed` の回数・次に起こす時刻だけを書く（理由の文・`stateDir` は書かない）。失敗の記録は supervisor のメモリにしかないので、別のプロセスの `touryou supervisor status --json` は、これを読む。書けなくても見張りは止まらない |
 
 ### コマンド
 
@@ -28,6 +29,7 @@ macOS（arm64）で、`touryou-daemon` を、ログイン時に自動で動か�
 | `touryou supervisor init` | plist を `<H>/.touryou/launchd` に生成する（`--path-prefix <ディレクトリ[:…]>` で PATH の先頭に足す。同じ内容なら何もせず、違う内容の既存は上書きしない） |
 | `touryou supervisor apply --yes` | plist を LaunchAgents に置き、`launchctl bootstrap` で読み込む（同意のあとだけ） |
 | `touryou supervisor status [--config <設定>｜--all]` | supervisor の読み込みの状態と、対象の設定ごとの daemon の有無（読み取りだけ） |
+| `touryou supervisor status --json [--config <設定>]` | `status` と同じ実態を、1 行の JSON で返す（読み取りだけ。メニューバー表示など、別のプロセスが読む。登録ごとの `state`・`startFailure`、supervisor の読み込みの状態、入っている版。形は `docs/cli.md` の「supervisor の状態を機械可読で読む」）。既定は登録簿の全件。終了コードに関わらず、標準出力は JSON |
 | `touryou supervisor stop` | supervisor を止める（起こした daemon は止まらない。plist は残るので、次のログインでまた動く） |
 | `touryou supervisor restart [--config <設定>｜--all]` | supervisor が起こした daemon（`daemon.pid` の記録があるもの）に SIGTERM を送る。supervisor が、次の周で起こし直す。手で起こした daemon には送らない |
 | `touryou supervisor register` / `unregister` | 登録簿に足す・外す |
@@ -38,6 +40,7 @@ macOS（arm64）で、`touryou-daemon` を、ログイン時に自動で動か�
 ### 既知の限界
 
 - **版上げで、古い版の daemon が残る**: 先勝ちのため、supervisor の下で動いている daemon は、`current` を付け替えただけでは入れ替わりません。`/touryou:setup` の版上げ（`--restart-daemon`）は、supervisor を止め → `current` を付け替え → 新しい版で `supervisor apply --yes` → `supervisor restart --all` の順に、これを済ませます（同意は 1 回）。手で上げるときは、`touryou supervisor stop` → 付け替え → `supervisor apply --yes` → `supervisor restart --all` です。`restart` は、supervisor が起こした記録（`daemon.pid`）のある daemon にだけ終了を送り、supervisor が新しい版（`current` のリンク先）で起こし直します。
+- **`status --json` の「入っている版」は、動いている版ではありません**: `supervisor.installedVersion` は、`<H>/.touryou/current/lib/dist-version`（いま `current` が指す配布物の版）です。版上げで `current` を付け替えても、動いている supervisor・daemon は、起こし直すまで前の版のままなので、2 つが食い違うことがあります（動いている版を返す口ではありません）。
 - supervisor が落ちている間は、daemon が落ちても起こし直されません（KeepAlive が supervisor を起こし直すまで）。
 - 前の形（daemon ごとの plist）と、supervisor を同じ設定に使うと、daemon が二重に起動しようとします（後から起動するものは、先勝ちで起こされず、`savedPortUnavailable`・`storeLocked` では起動しません）。移行（`touryou migrate`）は、前の daemon を止めて、前の常駐を、新しい daemon が応答してから外すので、この二重を作りません。
 

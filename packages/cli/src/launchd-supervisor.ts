@@ -19,7 +19,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { locateConfig } from "@touryou/core";
 import type { CommandResult } from "./commands.js";
 import {
@@ -50,6 +50,7 @@ import {
 } from "./registry.js";
 import {
   DAEMON_PID_FILE,
+  type DaemonLiveness,
   detectDaemon,
   makeSpawnDaemon,
   readStateDir,
@@ -105,6 +106,8 @@ export interface SupervisorCommandDeps {
   readonly probe?: (port: number) => Promise<number | undefined>;
   readonly isPidAlive?: (pid: number) => boolean;
   readonly kill?: (pid: number, signal: NodeJS.Signals) => void;
+  /** 現在時刻（ms）。`status --json` の、状態の書き出しが古いかの判定に使う。 */
+  readonly now?: () => number;
 }
 
 export const SUPERVISOR_SUBCOMMANDS = [
@@ -367,22 +370,237 @@ function uninstall(ctx: Ctx): CommandResult {
   };
 }
 
-/** 設定 1 つの、実態（読み取りだけ）。 */
-async function describeEntry(ctx: Ctx, config: string, present: boolean): Promise<string> {
-  if (!present)
-    return `${config}: 設定ファイルがない（登録だけが残っている。外すなら supervisor unregister --config <設定>）`;
+/** 設定 1 つの、実態（読み取りだけ）。人向けの `status` と、機械向けの `status --json` が、同じ判定を使う。 */
+type EntryProbe =
+  | { readonly state: "missing" }
+  | { readonly state: "invalid"; readonly message: string }
+  | { readonly state: DaemonLiveness };
+
+async function probeEntry(ctx: Ctx, config: string, present: boolean): Promise<EntryProbe> {
+  if (!present) return { state: "missing" };
   const dirs = readStateDir(config);
-  if ("invalid" in dirs) return `${config}: ${dirs.invalid}`;
-  const live = await detectDaemon(dirs.stateDir, {
-    ...(ctx.deps.probe === undefined ? {} : { probe: ctx.deps.probe }),
-    ...(ctx.deps.isPidAlive === undefined ? {} : { isPidAlive: ctx.deps.isPidAlive }),
+  if ("invalid" in dirs) return { state: "invalid", message: dirs.invalid };
+  return {
+    state: await detectDaemon(dirs.stateDir, {
+      ...(ctx.deps.probe === undefined ? {} : { probe: ctx.deps.probe }),
+      ...(ctx.deps.isPidAlive === undefined ? {} : { isPidAlive: ctx.deps.isPidAlive }),
+    }),
+  };
+}
+
+const LIVENESS_WORD: Readonly<Record<DaemonLiveness, string>> = {
+  running: "daemon が動いている（窓口が応答）",
+  unresponsive: "daemon の pid は生きているが、窓口が応答しない",
+  absent: "daemon が動いていない（supervisor が、次の周で起こす）",
+};
+
+async function describeEntry(ctx: Ctx, config: string, present: boolean): Promise<string> {
+  const p = await probeEntry(ctx, config, present);
+  if (p.state === "missing")
+    return `${config}: 設定ファイルがない（登録だけが残っている。外すなら supervisor unregister --config <設定>）`;
+  if (p.state === "invalid") return `${config}: ${p.message}`;
+  return `${config}: ${LIVENESS_WORD[p.state]}`;
+}
+
+// --- `status --json`（機械可読。メニューバー表示など、別のプロセスが読む。#291） ---
+
+/** supervisor が、1 周ごとに書き出す状態（失敗の記録は supervisor のメモリにしかないので、別プロセスはここから読む）。 */
+export const SUPERVISOR_STATE_FILE = "supervisor-state.json";
+
+interface SnapshotEntry {
+  readonly config: string;
+  readonly state: SupervisorEntryState["state"];
+  readonly failCount?: number;
+  readonly nextAt?: number;
+}
+interface SupervisorSnapshot {
+  readonly updatedAt: number;
+  readonly intervalMs: number;
+  readonly entries: readonly SnapshotEntry[];
+}
+
+/** 1 周の報告を、状態のファイルにする。理由の文（stateDir や例外文を含みうる）は書かない。 */
+export function snapshotOf(
+  report: SupervisorReport,
+  now: number,
+  intervalMs: number,
+): SupervisorSnapshot {
+  const entries: SnapshotEntry[] =
+    report.kind === "broken"
+      ? []
+      : report.entries.map((e) =>
+          e.state === "backoff" || e.state === "startFailed"
+            ? { config: e.config, state: e.state, failCount: e.failCount, nextAt: e.nextAt }
+            : { config: e.config, state: e.state },
+        );
+  return { updatedAt: now, intervalMs, entries };
+}
+
+/** 状態のファイルを書く。書けなくても、見張りは止めない（status --json が「古い」と示す）。 */
+function writeSnapshot(base: string, snapshot: SupervisorSnapshot): void {
+  try {
+    mkdirSync(base, { recursive: true, mode: 0o700 });
+    writeAtomic(join(base, SUPERVISOR_STATE_FILE), `${JSON.stringify(snapshot)}\n`, 0o600);
+  } catch {}
+}
+
+function readSnapshot(base: string): SupervisorSnapshot | undefined {
+  const text = readRegular(join(base, SUPERVISOR_STATE_FILE));
+  if (text === undefined) return undefined;
+  try {
+    const j = JSON.parse(text) as Partial<SupervisorSnapshot> | null;
+    if (typeof j?.updatedAt !== "number" || !Array.isArray(j.entries)) return undefined;
+    return {
+      updatedAt: j.updatedAt,
+      intervalMs:
+        typeof j.intervalMs === "number" && j.intervalMs > 0
+          ? j.intervalMs
+          : SUPERVISOR_INTERVAL_MS,
+      entries: j.entries.filter(
+        (e): e is SnapshotEntry =>
+          typeof e === "object" && e !== null && typeof (e as SnapshotEntry).config === "string",
+      ),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** 入っている版（配布物の `current/lib/dist-version`）。動いている daemon・supervisor の版とは、違うことがある。 */
+function installedVersion(base: string): string | null {
+  const text = readRegular(join(base, "current", "lib", "dist-version"));
+  const v = text?.trim();
+  return v === undefined || v === "" || v.length > 100 ? null : v;
+}
+
+const STATE_REASON: Readonly<Record<EntryProbe["state"], string>> = {
+  ...LIVENESS_WORD,
+  missing: "設定ファイルがない（登録だけが残っている）",
+  invalid: "設定を読めない、または stateDir が絶対パスでない",
+};
+
+/** `status --json` の 1 行。エラーのときも、同じ形（読む側が、終了コードに頼らずに済むように）。 */
+const jsonResult = (exitCode: 0 | 1 | 2, body: Record<string, unknown>): CommandResult => ({
+  exitCode,
+  stdout: `${JSON.stringify({ error: null, ...body })}\n`,
+  stderr: "",
+});
+const jsonError = (cause: string, exitCode: 1 | 2): CommandResult =>
+  jsonResult(exitCode, {
+    ok: false,
+    error: cause,
+    supervisor: null,
+    registry: null,
+    count: 0,
+    entries: [],
   });
-  const word = {
-    running: "daemon が動いている（窓口が応答）",
-    unresponsive: "daemon の pid は生きているが、窓口が応答しない",
-    absent: "daemon が動いていない（supervisor が、次の周で起こす）",
-  }[live];
-  return `${config}: ${word}`;
+
+/**
+ * `supervisor status --json`: 登録ごとの状態を 1 行の JSON で返す（読み取りだけ。stateDir・トークンは出さない）。
+ * 既定は登録簿の全件（メニューバーはリポジトリの外で動く）。`--config <絶対パス>` で 1 件に絞る。
+ */
+async function statusJson(
+  args: readonly string[],
+  deps: SupervisorCommandDeps,
+): Promise<CommandResult> {
+  let configArg: string | undefined;
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i] as string;
+    if (a === "--config") {
+      const v = args[i + 1];
+      if (v === undefined || v.startsWith("--")) return jsonError("--config には値を指定する", 2);
+      configArg = v;
+      i += 1;
+    } else if (a !== "--json" && a !== "--all") {
+      return jsonError(`不明な引数: ${a}`, 2);
+    }
+  }
+  if (configArg !== undefined && args.includes("--all")) {
+    return jsonError("--all と --config は、同時に指定できない", 2);
+  }
+  if (configArg !== undefined && !usableConfigPath(configArg)) {
+    return jsonError("--config は、設定ファイルの絶対パスにする", 2);
+  }
+  const home = deps.env.HOME;
+  if (home === undefined || home === "" || !isAbsolute(home) || !plainPath(home)) {
+    return jsonError("HOME が、絶対パスでない・空・使えない文字を含む", 2);
+  }
+  const uid = deps.uid();
+  if (!Number.isInteger(uid) || uid < 0) {
+    return jsonError("利用者の uid を得られない（launchd の常駐の操作は macOS だけ）", 2);
+  }
+  const base = join(home, ".touryou");
+  const ctx: Ctx = {
+    deps,
+    home,
+    base,
+    plistSrc: join(base, "launchd", SUPERVISOR_PLIST),
+    plistDest: join(home, "Library", "LaunchAgents", SUPERVISOR_PLIST),
+    log: join(base, "logs", "supervisor.log"),
+    domain: `gui/${uid}`,
+    registry: registryPath(home),
+  };
+  const info = loaded(ctx);
+  const now = (deps.now ?? Date.now)();
+  const snap = readSnapshot(base);
+  const stale = snap === undefined || !info.loaded || now - snap.updatedAt > 2 * snap.intervalMs;
+  const supervisor = {
+    label: SUPERVISOR_LABEL,
+    loaded: info.loaded,
+    state: info.state ?? null,
+    pid: info.pid === undefined ? null : Number(info.pid),
+    installedVersion: installedVersion(base),
+    /** 失敗の記録（startFailure）の元。supervisor が 1 周ごとに書く。stale なら、startFailure は出さない。 */
+    snapshot:
+      snap === undefined ? null : { updatedAt: new Date(snap.updatedAt).toISOString(), stale },
+  };
+  const reg = readRegistry(ctx.registry);
+  if (reg.kind === "broken") {
+    return jsonResult(1, {
+      ok: false,
+      supervisor,
+      registry: { ok: false, reason: reg.reason, fix: reg.fix },
+      count: 0,
+      entries: [],
+    });
+  }
+  const target = configArg === undefined ? undefined : canonicalPath(configArg);
+  const inspected = inspectEntries(reg.configs, deps.exists).filter(
+    (e) => target === undefined || e.config === target,
+  );
+  const entries = [];
+  for (const e of inspected) {
+    const p = await probeEntry(ctx, e.config, e.present);
+    const failure = snap?.entries.find((s) => s.config === e.config);
+    // 失敗の記録は、いま動いていない（absent）ときだけ意味がある。手で起こした daemon が動いていれば、出さない
+    const startFailure =
+      !stale &&
+      p.state === "absent" &&
+      (failure?.state === "backoff" || failure?.state === "startFailed") &&
+      typeof failure.failCount === "number" &&
+      typeof failure.nextAt === "number"
+        ? {
+            kind: failure.state,
+            failCount: failure.failCount,
+            nextStartAt: new Date(failure.nextAt).toISOString(),
+          }
+        : null;
+    entries.push({
+      config: e.config,
+      repoRoot: dirname(dirname(e.config)),
+      state: p.state,
+      reason: STATE_REASON[p.state],
+      startFailure,
+    });
+  }
+  const ok = info.loaded && info.state === "running";
+  return jsonResult(ok ? 0 : 1, {
+    ok,
+    supervisor,
+    registry: { ok: true, reason: null, fix: null },
+    count: entries.length,
+    entries,
+  });
 }
 
 async function status(ctx: Ctx, target: Target): Promise<CommandResult> {
@@ -521,6 +739,8 @@ export async function runSupervisorCommand(
       `不明なサブコマンド: ${argv[0] ?? ""}（init・apply・status・stop・restart・register・unregister・uninstall）`,
     );
   }
+  // 機械可読の status は、どの失敗でも JSON を返すので、人向けの引数の解析より先に分ける
+  if (sub === "status" && argv.includes("--json")) return statusJson(argv.slice(1), deps);
   let configArg: string | undefined;
   let all = false;
   let yes = false;
@@ -631,6 +851,7 @@ export function superviseForever(opts: {
   readonly probe?: (port: number) => Promise<number | undefined>;
 }): Promise<CommandResult> {
   const base = join(opts.home, ".touryou");
+  const intervalMs = opts.intervalMs ?? SUPERVISOR_INTERVAL_MS;
   let last = "";
   const loop = superviseLoop(
     {
@@ -639,8 +860,9 @@ export function superviseForever(opts: {
       ...(opts.probe === undefined ? {} : { probe: opts.probe }),
     },
     {
-      intervalMs: opts.intervalMs ?? SUPERVISOR_INTERVAL_MS,
+      intervalMs,
       onReport: (r) => {
+        writeSnapshot(base, snapshotOf(r, Date.now(), intervalMs)); // `status --json` が読む（毎周）
         const line = reportLine(r);
         if (line === last) return;
         last = line;

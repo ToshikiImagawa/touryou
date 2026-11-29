@@ -138,6 +138,52 @@ touryou answer <decisionId> --choice "<選択肢>" --yes --expect <digest>  # �
 
 **子の作業範囲の判定（FR_014。`hook-policy.ts`）での扱い**: そのノード自身の引き出しだけ、禁じる場所（stateDir）の中のまま、次の 2 つを許す。(1) Bash の `touryou child bind|report` の `--dir` の値（引き出しそのもの）。例外が効くのは、区切りの先頭の語が `touryouCommand`（設定。なければ `touryou` か末尾が `/touryou` の語）と一致し、続く 2 語が `child` と `bind`・`report` の命令だけ。その命令の `--dir` が自分の引き出しそのものでなければ、拒否する。外すのは `--dir` の値だけで、ほかの語はふつうに判定する。(2) Write の道具で `<引き出し>/code`・`<引き出し>/report` を書くこと。引き出しの中のファイルの語（`token` とその一時ファイル `token.tmp-…` を含む）・グロブ・`cd`・読み取りの道具（Read・Glob・Grep など）は、禁じる場所のまま拒否する。ほかのノードの引き出しも拒否する。今これが効くのは CLI の子だけで、Desktop の子には、作業範囲外の拒否のフックが効くようになってから効く（`docs/desktop-runtime.md` の (a)）。
 
+## supervisor の状態を機械可読で読む `touryou supervisor status --json`（#291）
+
+`touryou supervisor status --json [--config <絶対パス>]`: supervisor の読み込みの状態と、登録簿（`$HOME/.touryou/registry.json`）の設定ごとの daemon の状態を、**1 行の JSON** で返す（読み取りだけ。メニューバー表示など、別のプロセスが読むための口）。daemon の窓口・トークンは使わない。実行するのは `launchctl print`（読み取り）だけ。人向けの `supervisor status`（`--json` なし）の出力・終了コードは変わらない。
+
+- **対象**: 既定は登録簿の全件（リポジトリの外でも使えるように、実行した場所から設定を探さない）。`--config <絶対パス>` で 1 件に絞る（登録されていなければ `count: 0`）。`--all` も受け付ける（既定と同じ）。
+- **終了コードに関わらず、標準出力は JSON 1 行**（標準エラーは空）。終了コード: 0 = supervisor が `running`、1 = それ以外（読み込まれていない・登録簿が壊れている）、2 = 使い方の誤り・HOME の不正（このときも `{"ok":false,"error":"…"}` の形の JSON を出す）。`ok` は、終了コードが 0 かどうか（`launchd status --json` と同じ）。
+- **`stateDir`・トークンは出さない**。`reason` は固定の文で、設定の中身・例外文・pid のファイルのパスを含まない。
+
+```json
+{
+  "ok": true,
+  "error": null,
+  "supervisor": {
+    "label": "touryou.supervisor",
+    "loaded": true,
+    "state": "running",
+    "pid": 4242,
+    "installedVersion": "0.1.7",
+    "snapshot": { "updatedAt": "2026-11-29T12:00:00.000Z", "stale": false }
+  },
+  "registry": { "ok": true, "reason": null, "fix": null },
+  "count": 1,
+  "entries": [
+    {
+      "config": "/Users/u/repo/.touryou/config.json",
+      "repoRoot": "/Users/u/repo",
+      "state": "absent",
+      "reason": "daemon が動いていない（supervisor が、次の周で起こす）",
+      "startFailure": { "kind": "backoff", "failCount": 3, "nextStartAt": "2026-11-29T12:01:00.000Z" }
+    }
+  ]
+}
+```
+
+| 項目 | 内容 |
+|:--|:--|
+| `entries[].state` | `running`（窓口が未認証の `whoami` に 401）・`unresponsive`（窓口は答えないが、`daemon.pid` の pid が生きている）・`absent`（どちらもない）・`missing`（登録されているが、設定ファイルがない）・`invalid`（設定を読めない・`stateDir` が絶対パスでない）。判定は、supervisor が使う `detectDaemon`・`readStateDir` と同じ（その場で、実態を読む） |
+| `entries[].repoRoot` | 設定ファイルの 2 つ上のディレクトリ（`<repoRoot>/.touryou/config.json`） |
+| `entries[].startFailure` | 起動の失敗の記録。`kind` は `backoff`（起こしたのに、動いている姿を見ないまま落ちた。次の時刻まで起こさない）・`startFailed`（起動そのものに失敗した）。`failCount` は連続の回数、`nextStartAt` は、次に起こしてよい時刻。**`state` が `absent` のときだけ**付く。ほかは `null` |
+| `supervisor.loaded`・`state`・`pid` | `launchctl print gui/<uid>/touryou.supervisor` の結果（読み込まれていなければ `false`・`null`・`null`） |
+| `supervisor.installedVersion` | **入っている版**（`$HOME/.touryou/current/lib/dist-version`。ないときは `null`）。**動いている supervisor・daemon の版とは、違うことがある**: 版上げで `current` を付け替えても、動いているプロセスは、起こし直すまで前の版のまま（`docs/launchd.md` の「既知の限界」）。動いている版を知るものではない |
+| `supervisor.snapshot` | 失敗の記録の元になった、supervisor の書き出しの時刻。`stale` が `true`（書き出しが、見張りの間隔の 2 倍より古い・supervisor が読み込まれていない）、または書き出しがない（`snapshot` が `null`）ときは、`startFailure` を出さない |
+| `registry` | 登録簿が壊れているとき `{"ok":false,"reason":…,"fix":…}`、`entries` は空 |
+
+失敗の記録（`failCount`・`nextStartAt`）は、supervisor のメモリにしかないので、別のプロセスの `status --json` は直接は読めない。そこで、**supervisor が、1 周ごとに `$HOME/.touryou/supervisor-state.json`（0600）へ書き出す**（設定のパスと、`backoff`・`startFailed` の回数・時刻だけ。理由の文・`stateDir` は書かない）。書き出せなくても見張りは止まらず、`status --json` が「古い」と示す。`supervisor uninstall` は、このファイルを消さない（古くなるだけで、害はない）。
+
 ## 前の置き場からの移行 `touryou migrate --yes`（#301）
 
 `touryou migrate --yes`: 前の置き場（`$HOME/.touryou/config.json`・`$HOME/.touryou/state`・常駐 `touryou.daemon`）を、リポジトリ単位の置き場（`<repoRoot>/.touryou/config.json`・`.touryou/state`）と supervisor に切り替える。「コピー → 検査 → 切り替え」で、**前の設定・state は消さない**。daemon の窓口・トークンは使わない。`launchctl`・`lsregister` は、前の daemon を止める・外すときと、supervisor を入れるときだけ実行する。
