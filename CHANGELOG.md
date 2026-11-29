@@ -2,6 +2,7 @@
 
 ## 未公開
 
+- **plugin のサブエージェントを 4 定義にそろえた**（#289 の前半）。`ui-reviewer`（状態画面の見た目と操作）・`ux-reviewer`（利用者の流れと言葉）を `plugin/agents/` に足した（読み取り専用。画面を出す・コマンドを実行する確かめと、PR への書き込みはしない）。3 つのレビュー担当（`reviewer`・`ui-reviewer`・`ux-reviewer`）は、受け入れ基準・最終計画・実装の `base..head` だけを入力にし、毎回新規で起動する。**`reviewer` は、`report_get` を外した**（子の完了報告・受信箱を読ませない）。道具は、`Read`・`Grep`・`Glob` と、読み取りだけの git（`Bash(git diff:*)`・`Bash(git log:*)`・`Bash(git show:*)`）に限り、touryou の MCP の道具は 1 つも渡さない。`pnpm validate:plugin` は、4 定義が揃うこと・許可の外の道具・`mcp__` で始まる道具を拒む。`integrator` の skill に、サブエージェントの呼び方（毎回新規・fork しない・入力は 3 つだけ・並列は別々）と、渡さないもの（作業の会話・過去のレビュー・差し戻しの履歴・受信箱・報告の履歴）を足した。`Bash(git diff:*)` の絞りが Claude Code で効くかは未確認（`docs/plugin.md`）。
 - **plugin に、読み取り専用のサブエージェント `reviewer`・`investigator` を足した**（#289。`plugin/agents/`）。reviewer は、子の完了報告を受け入れ基準ごとに根拠を確かめ、`node_review` の受理・差し戻しの材料を返す（判定は親が行う）。tools は `Read`・`Grep`・`Glob`（reviewer だけ `report_get`）に絞り、`pnpm validate:plugin` が、`tools` の書き忘れ・書く道具や `Bash`・読み取り以外の MCP の道具・名前の片方だけ・`description` に「しない」がないことを拒む。構成の決めと `node_review` との接続は `docs/plugin.md`。
 - **#159（runtime の所有）の ADR を、実装に合わせた**。PR2b（`node_spawn` の `runtime` 引数と opt-in の `allowDesktopChildren`）は実装済みだったが、ADR が「未実装」のままだった。決定ごとの実装の根拠を `.sdd/task/159/adr-implementation-gap.md` に書いた（コードの変更はない）。
 - **`autoApprove` の規則に当たる読み取り専用の範囲拡張の依頼（MCP ツール・読み取りのコマンド）を、daemon が承認するようにした**（#248）。上限・deny・ask の検査は通常と同じで、承認の記録に `via: "autoApprove"` が付く。1 つの子あたり 50 件まで（超えると人間の判定）。承認の取り消しは次の PR。

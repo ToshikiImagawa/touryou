@@ -9,8 +9,10 @@
 | skill | `integrator` | 統合ノードの手順。子の作成・追加指示・受理と差し戻し・範囲拡張の判定・回収。使うツールは `mcp__node__*`（統合ロールの全ツールを説明している） |
 | skill | `child` | 子ノードの手順。進捗・判断・範囲外の申告・完了の報告・範囲拡張の要求（子ロールの全ツールを説明している） |
 | skill | `adopt` | すでにある作業ツリーと、そこで動くセッションを、子として採用する手順（`node_adopt` → セッションで `/mcp` の Reconnect → `child_bind`）。下の「既存の作業ツリーを子として採用する」 |
-| サブエージェント | `reviewer` | 子の完了報告を、受け入れ基準ごとに根拠を確かめ、受理・差し戻しの材料を返す読み取り専用の担当（`plugin/agents/reviewer.md`）。下の「サブエージェント（`plugin/agents/`）」 |
+| サブエージェント | `reviewer` | 実装（`base..head`）を、受け入れ基準と最終計画に照らして、基準ごとに根拠を確かめ、受理・差し戻しの材料を返す読み取り専用の担当（`plugin/agents/reviewer.md`）。下の「サブエージェント（`plugin/agents/`）」 |
 | サブエージェント | `investigator` | 調べれば分かる問いを、コードと文書を読んで、根拠つきで答える読み取り専用の担当（`plugin/agents/investigator.md`） |
+| サブエージェント | `ui-reviewer` | 状態画面の変更を、見た目と操作（明暗・幅・言語・キーボード・動き）の面から、差分と見本・決めを読んで must・should・nit の材料にする読み取り専用の担当（`plugin/agents/ui-reviewer.md`） |
+| サブエージェント | `ux-reviewer` | コマンドの手順・定型文・知らせ・文書を、初めて使う人の目でたどり、must・should・nit の材料にする読み取り専用の担当（`plugin/agents/ux-reviewer.md`） |
 | コマンド | `start` | 接続の確認（`mcp__node__whoami`）と、daemon の起動の案内。接続（統合セッションの MCP）は plugin の `.mcp.json` が stdio で済ませる（環境変数は要らない）。失敗の理由（`[touryou mcp] …`）ごとの直し方を示す |
 | コマンド | `setup` | 配布物（macOS の arm64）を、plugin の中の script（`scripts/install-runtime.sh`。1 回の承認）で、GitHub Release から `curl`（認証なし）で取得し、sha256 が一致したときだけ、`$HOME` の下の `.touryou` に展開して `current` を付け替える。続けて設定（1 回）と常駐の登録（1 回）。承認の確認は約 3 回。auto モード（権限の自動判定）では、ほとんど出ない見込み（推測。checklist の Q7）。自動判定で止められたら、出た文面を伝えて手で許可する。チャットでの「はい」（常駐の同意・`--yes` の前）は、auto モードでも必ず取る。詳細は `plugin/commands/setup.md` |
 | コマンド | `status` | 木と受信箱の読み取りだけの要約 |
@@ -59,7 +61,8 @@ touryou のリポジトリで開発する人へ: このリポジトリの中で 
 plugin の構成は、`skills/<名前>/SKILL.md`（手順）・`commands/<名前>.md`（呼び出し）・`agents/<名前>.md`（サブエージェント。#289）・`hooks/`・`scripts/`・`.mcp.json`。`touryou:run-request`（#290）など、あとから足すものも、この並びに置く。`agents/` に足すときの決め:
 
 - **ファイル名と `name` を同じにする**（`reviewer.md` の `name: reviewer`。呼ぶ名前は `touryou:reviewer`）。frontmatter の値は 1 行で書く（複数行は検査が読めない）。
-- **`tools` を必ず書く**（書かないと、親のすべての道具が使える）。最小権限にする: 組み込みは読み取りの `Read`・`Grep`・`Glob` だけ。`Bash`・`Write`・`Edit` と、木や子を変える MCP の道具（`node_review`・`node_spawn`・`node_send` など）は渡さない。MCP の道具は読み取りの `report_get`・`decision_get`・`tree_list` だけで、`mcp__node__X` と `mcp__plugin_touryou_node__X` を対にして書く（commands の `allowed-tools` と同じ。`node scripts/plugin-check.mjs` の検査＝`pnpm validate:plugin` が、名前の実在・許可の外・片方だけを拒む）。権限を広げるときは、検査の許可の一覧（`AGENT_BUILTIN_TOOLS`・`AGENT_MCP_TOOLS`）と、この節を同時に直す。
+- **`tools` を必ず書く**（書かないと、親のすべての道具が使える）。最小権限にする: 渡せるのは、読み取りの `Read`・`Grep`・`Glob` と、読み取りだけの git（`Bash(git diff:*)`・`Bash(git log:*)`・`Bash(git show:*)`。Bash をコマンドの接頭辞で絞った形）だけ。絞らない `Bash`・`Write`・`Edit`・`Agent` は渡さない。**touryou の MCP の道具（`mcp__node__*`・`mcp__plugin_touryou_node__*`）は、読み取りのもの（`report_get` など）も含めて、1 つも渡さない**（入力は、親が渡した文だけ。受信箱・報告の履歴を読ませない。木や子を変える `node_review`・`node_spawn`・`node_send` などは、もとより渡さない）。検査（`node scripts/plugin-check.mjs`＝`pnpm validate:plugin`）が、許可の外の道具と、`mcp__` で始まる道具を拒み、必須の 4 定義（`reviewer`・`investigator`・`ui-reviewer`・`ux-reviewer`）が欠けたときも拒む。権限を広げるときは、検査の許可の一覧（`AGENT_BUILTIN_TOOLS`・`AGENT_GIT_TOOLS`）と、この節を同時に直す。
+- **未確認**: `tools` の `Bash(git diff:*)` の形が、Claude Code で実際に「この接頭辞のコマンドだけ」に絞られるかは、公式の文書で確かめられていない（この変更の作成中は、文書を引けなかった）。実機（プラグインを入れた統合セッションで、`touryou:reviewer` に `git push` などを頼んで断られること）で確かめる。絞られない場合は、`Bash` を外して、`git diff` の結果を親が入力に含める形へ変える。`git diff` の `--output` は、ファイルへ書き出せるので、定義の本文で使わないと決めている（道具では塞げない）。
 - **`description` に、呼ぶ場面と、やらないこと（「…しない」）を書く**（検査は「しない」の有無を見る）。呼び出し側のモデルは、`description` を見て起動を決める。
 - 絶対パス・利用者の場所は書かない（NFR_012。plugin 全体の検査）。
 
@@ -68,18 +71,20 @@ plugin の構成は、`skills/<名前>/SKILL.md`（手順）・`commands/<名前
 `node_review` を呼べるのは、子の直接の親だけで、判定（`accept`・`reject`）はサブエージェントに任せない。reviewer は、判定の **材料** だけを返す。
 
 ```text
-親（統合ノード）                         reviewer（読み取り専用）
+親（統合ノード）                         reviewer（読み取り専用。毎回新規）
   │ 子が done（受信箱に完了報告）
-  │ ── nodeId・ref・作業ツリーの場所 ─▶ report_get(ref) で、基準ごとの根拠を読む
-  │                                      作業ツリーで、根拠のコード・文書・試験を読む
-  │ ◀── 基準ごとの判定の表・提案・未確認 ──┘
-  │ 材料を読み、判定する
+  │ ── 受け入れ基準・最終計画・base..head ─▶ git diff base..head と head のファイルで、
+  │                                          基準ごとに、根拠のコード・文書・試験を読む
+  │ ◀── 基準ごとの判定の表・提案・計画との差・未確認 ──┘
+  │ 材料を読み、根拠を自分で見て、判定する
   └─ node_review(accept) か node_review(reject, feedback)
 ```
 
-1. 親は、子が `done` になったら、受信箱の完了報告の `ref`・子のノード ID（短縮しない）・子の作業ツリーの場所を渡して `touryou:reviewer` を起動する。
-2. reviewer は、`report_get` で報告を読み、受け入れ基準ごとに、根拠が実在し中身が合うかを作業ツリーで確かめ、「根拠あり／弱い／なし／未確認」の表と、受理・差し戻しの提案を返す。`feedback` にそのまま使える、直してほしい点の箇条書きも返す。実行していない試験・ビルドは「未確認」と書く（reviewer は、コマンドを実行しない）。
+1. 親は、子が `done` になったら、受け入れ基準・最終計画・実装の `base..head` だけを渡して `touryou:reviewer` を起動する（毎回新規。fork しない。作業の会話・過去のレビュー・差し戻しの履歴・受信箱・子の報告の履歴は渡さない。`integrator` の skill の「レビュー・調査をサブエージェントに頼む」）。
+2. reviewer は、受け入れ基準ごとに、根拠が実在し中身が合うかを、差分と `head` のファイルで確かめ、「根拠あり／弱い／なし／未確認」の表と、受理・差し戻しの提案、最終計画との差を返す。`feedback` にそのまま使える、直してほしい点の箇条書きも返す。実行していない試験・ビルドは「未確認」と書く（reviewer は、試験・ビルドを実行しない）。
 3. 親が、表を読んで `node_review` で判定する。根拠のない完了は受理しない（`integrator` の skill）。実際の試験・ビルドの確認は、親（統合）が行う。
+
+`ui-reviewer`・`ux-reviewer` も、同じ入力（受け入れ基準・最終計画・`base..head`）で、同じように毎回新規で起動する。親は、reviewer と並列に頼めるが、別々の起動にして、互いの結果を渡さない。2 つとも読み取りだけなので、画面を出して撮る確かめ・コマンドを実行する確かめはできない。返しに「画面・実行で確かめていないこと」が入るので、必要なら親（または人）が確かめる。must・should・nit の数と、`## UI レビュー`・`## UX レビュー` の見出しの形で返す。PR への書き込みはしない（PR の COMMENT を書く従来の担当は、`.claude/agents/` にある）。
 
 investigator は、判定には関わらない。子に任せる前の事実確認や、調べれば分かる問いに答える（呼ぶ側が、結果を使って指示・判断を決める）。人が決めることは、決めずに「人に聞くこと」として返す。
 

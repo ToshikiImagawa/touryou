@@ -3,7 +3,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { checkPlugin, shellDollarErrors } from "./plugin-check.mjs";
+import { AGENT_REQUIRED, checkPlugin, shellDollarErrors } from "./plugin-check.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const toolsModule = join(root, "packages", "mcp", "dist", "tools.js");
@@ -31,6 +31,7 @@ const errors = checkPlugin({
     common: [WHOAMI_TOOL],
   },
   forbidden: [root],
+  requiredAgents: AGENT_REQUIRED,
 });
 // #47: リポジトリの scripts/*.sh も、`$名前` のすぐあとの ASCII でない文字を拒む（`${名前}` に揃えることまでは求めない）
 for (const f of readdirSync(join(root, "scripts")).filter((f) => f.endsWith(".sh"))) {

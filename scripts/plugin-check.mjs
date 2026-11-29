@@ -203,13 +203,15 @@ const checkMcp = (json) => {
 
 /**
  * plugin/agents/*.md（サブエージェントの定義。#289）の検査。最小権限のため、tools（1 行）は必須で、
- * 組み込みは読み取りの `Read`・`Grep`・`Glob` だけ。MCP の道具は、読み取りの `AGENT_MCP_TOOLS` だけで、
- * `mcp__node__X` と `mcp__plugin_touryou_node__X` を対にして書く（commands の allowed-tools と同じ）。
+ * 渡せるのは、読み取りの `Read`・`Grep`・`Glob` と、読み取りだけの git（`AGENT_GIT_TOOLS`。Bash をコマンドで絞った形）だけ。
+ * touryou の MCP の道具（`mcp__…`）は、1 つも渡さない（入力は、親が渡した文だけ。受信箱・報告の履歴を読ませない）。
  * description には、呼ぶ場面と、やらないこと（「しない」）を書く。
+ * `AGENT_REQUIRED`: plugin が持つべき定義（`checkPlugin` の `requiredAgents` で渡すと、欠けを拒む）。
  */
 export const AGENT_BUILTIN_TOOLS = ["Read", "Grep", "Glob"];
-export const AGENT_MCP_TOOLS = ["report_get", "decision_get", "tree_list"];
-const checkAgent = (file, at, knownTools) => {
+export const AGENT_GIT_TOOLS = ["Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)"];
+export const AGENT_REQUIRED = ["reviewer", "investigator", "ui-reviewer", "ux-reviewer"];
+const checkAgent = (file, at) => {
   const errors = [];
   const parsed = frontmatter(readFileSync(file, "utf8"));
   if (parsed === undefined) return [`${at}: frontmatter（---）がありません`];
@@ -230,36 +232,21 @@ const checkAgent = (file, at, knownTools) => {
     return errors;
   }
   const list = fm.tools.split(",").map((t) => t.trim());
-  const set = new Set(list);
   for (const t of list) {
-    const m = /^mcp__node__(.+)$/.exec(t);
-    const pm = t.startsWith(PLUGIN_TOOL_PREFIX) ? t.slice(PLUGIN_TOOL_PREFIX.length) : undefined;
-    const mcpName = m?.[1] ?? pm;
-    if (mcpName !== undefined) {
-      if (!knownTools.has(mcpName)) errors.push(`${at}: 存在しないツール ${t}`);
-      else if (!AGENT_MCP_TOOLS.includes(mcpName)) {
-        errors.push(
-          `${at}: ${t} は、サブエージェントに渡せません（読み取りの ${AGENT_MCP_TOOLS.join("・")} だけ）`,
-        );
-      }
-      if (m !== null && !set.has(`${PLUGIN_TOOL_PREFIX}${m[1]}`)) {
-        errors.push(
-          `${at}: tools に ${PLUGIN_TOOL_PREFIX}${m[1]} がありません（plugin から入れたときの名前）`,
-        );
-      }
-      if (pm !== undefined && !set.has(`mcp__node__${pm}`)) {
-        errors.push(`${at}: tools に mcp__node__${pm} がありません`);
-      }
-    } else if (!AGENT_BUILTIN_TOOLS.includes(t)) {
+    if (t.startsWith("mcp__")) {
       errors.push(
-        `${at}: tools の ${t} は、許可の外です（${AGENT_BUILTIN_TOOLS.join("・")} だけ。書く道具・Bash は渡さない）`,
+        `${at}: ${t} は、サブエージェントに渡せません（touryou の MCP の道具は 1 つも渡さない）`,
+      );
+    } else if (!AGENT_BUILTIN_TOOLS.includes(t) && !AGENT_GIT_TOOLS.includes(t)) {
+      errors.push(
+        `${at}: tools の ${t} は、許可の外です（${[...AGENT_BUILTIN_TOOLS, ...AGENT_GIT_TOOLS].join("・")} だけ。書く道具・Agent・絞らない Bash は渡さない）`,
       );
     }
   }
   return errors;
 };
 
-export function checkPlugin({ pluginDir, tools, forbidden = [] }) {
+export function checkPlugin({ pluginDir, tools, forbidden = [], requiredAgents = [] }) {
   const errors = [];
   const rel = (p) => `plugin/${relative(pluginDir, p).split("\\").join("/")}`;
 
@@ -424,7 +411,12 @@ export function checkPlugin({ pluginDir, tools, forbidden = [] }) {
   const agentsDir = join(pluginDir, "agents");
   if (isDir(agentsDir)) {
     for (const file of walk(agentsDir).filter((f) => f.endsWith(".md"))) {
-      errors.push(...checkAgent(file, rel(file), known));
+      errors.push(...checkAgent(file, rel(file)));
+    }
+  }
+  for (const name of requiredAgents) {
+    if (!existsSync(join(agentsDir, `${name}.md`))) {
+      errors.push(`plugin/agents/${name}.md がありません（plugin が持つサブエージェントの定義）`);
     }
   }
 

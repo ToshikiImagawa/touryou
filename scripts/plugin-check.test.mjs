@@ -7,7 +7,14 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { HOOK_COMMANDS } from "./hook-commands.mjs";
 import { MCP_STDIO_ARGS, MCP_STDIO_COMMAND } from "./mcp-stdio-command.mjs";
-import { checkPlugin, PLUGIN_TOOL_PREFIX, shellDollarErrors } from "./plugin-check.mjs";
+import {
+  AGENT_BUILTIN_TOOLS,
+  AGENT_GIT_TOOLS,
+  AGENT_REQUIRED,
+  checkPlugin,
+  PLUGIN_TOOL_PREFIX,
+  shellDollarErrors,
+} from "./plugin-check.mjs";
 
 const TOOLS = {
   integrator: ["node_spawn", "tree_list", "report_get"],
@@ -28,7 +35,7 @@ const GOOD_INTEGRATOR = skill("integrator", "統合ノードの手順", [
 const GOOD_AGENT = `---
 name: reviewer
 description: 完了報告を確かめる読み取り専用のレビュー担当。統合ノードが node_review の前に呼ぶ。受理も差し戻しもしない。
-tools: Read, Grep, Glob, mcp__node__report_get, mcp__plugin_touryou_node__report_get
+tools: Read, Grep, Glob, Bash(git diff:*), Bash(git log:*), Bash(git show:*)
 ---
 本文
 `;
@@ -479,29 +486,99 @@ test("agents: name がファイル名と違う・description がない・やら�
   assert.match(bad("本文だけ"), /frontmatter/);
 });
 
-test("agents: tools がない・書く道具や Bash がある・読み取り以外の MCP・名前の片方だけ、を検出する", () => {
+test("agents: tools がない・書く道具・Agent・絞らない Bash・書き込める git・MCP の道具が 1 つでもある、を検出する", () => {
   const withTools = (tools) =>
     text({ "agents/reviewer.md": GOOD_AGENT.replace(/^tools: .*$/m, `tools: ${tools}`) });
   assert.match(
     text({ "agents/reviewer.md": GOOD_AGENT.replace(/^tools: .*\n/m, "") }),
     /tools がありません/,
   );
-  assert.match(withTools("Read, Bash"), /Bash.*許可の外/);
-  assert.match(withTools("Read, Write"), /Write.*許可の外/);
-  assert.match(
-    withTools("Read, mcp__node__node_spawn, mcp__plugin_touryou_node__node_spawn"),
-    /node_spawn.*渡せません/,
+  for (const bad of [
+    "Bash",
+    "Write",
+    "Edit",
+    "Agent",
+    "Bash(git:*)",
+    "Bash(git push:*)",
+    "Bash(git diff)",
+    "Bash(git diff:*)x",
+    "Bash(git commit:*)",
+    "Bash(gh pr view:*)",
+  ]) {
+    assert.match(withTools(`Read, ${bad}`), /許可の外/, bad);
+  }
+  // reviewer がかつて持っていた report_get を含め、touryou の MCP の道具は、どちらの名前でも渡せない
+  for (const mcpTool of [
+    "mcp__node__report_get",
+    "mcp__plugin_touryou_node__report_get",
+    "mcp__node__node_spawn",
+    "mcp__plugin_touryou_node__tree_list",
+    "mcp__node__no_such",
+  ]) {
+    assert.match(withTools(`Read, ${mcpTool}`), /渡せません/, mcpTool);
+  }
+});
+
+test("agents: 読み取りの git（diff・log・show）は渡せる。3 つとも、組み込みの 3 つと合わせて通る", () => {
+  assert.deepEqual(AGENT_GIT_TOOLS, ["Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)"]);
+  assert.deepEqual(
+    run({
+      "agents/reviewer.md": GOOD_AGENT.replace(
+        /^tools: .*$/m,
+        `tools: ${[...AGENT_BUILTIN_TOOLS, ...AGENT_GIT_TOOLS].join(", ")}`,
+      ),
+    }),
+    [],
   );
-  assert.match(
-    withTools("Read, mcp__node__report_get"),
-    /tools に mcp__plugin_touryou_node__report_get がありません/,
-  );
-  assert.match(
-    withTools("Read, mcp__plugin_touryou_node__report_get"),
-    /tools に mcp__node__report_get がありません/,
-  );
-  assert.match(
-    withTools("Read, mcp__node__no_such, mcp__plugin_touryou_node__no_such"),
-    /存在しないツール/,
+});
+
+test("agents: 必須の 4 定義が欠けたら検出する（requiredAgents を渡したときだけ）", () => {
+  assert.deepEqual(AGENT_REQUIRED, ["reviewer", "investigator", "ui-reviewer", "ux-reviewer"]);
+  const check = (files) =>
+    checkPlugin({
+      pluginDir: build(files),
+      tools: TOOLS,
+      forbidden: [],
+      requiredAgents: AGENT_REQUIRED,
+    }).join("\n");
+  const agent = (name) => GOOD_AGENT.replace("name: reviewer", `name: ${name}`);
+  const all = Object.fromEntries(AGENT_REQUIRED.map((n) => [`agents/${n}.md`, agent(n)]));
+  assert.equal(check(all), "");
+  for (const name of AGENT_REQUIRED) {
+    assert.match(
+      check({ ...all, [`agents/${name}.md`]: null }),
+      new RegExp(`plugin/agents/${name}\\.md がありません`),
+      name,
+    );
+  }
+  // 渡さなければ、欠けは見ない（検査の部品としての既定）
+  assert.deepEqual(run(), []);
+});
+
+test("リポジトリの plugin/agents の 4 定義は、すべて検査を通り、道具は読み取りだけ（#289）", () => {
+  const dir = join(dirname(fileURLToPath(import.meta.url)), "..", "plugin", "agents");
+  const files = {};
+  for (const name of AGENT_REQUIRED) {
+    const body = readFileSync(join(dir, `${name}.md`), "utf8");
+    files[`agents/${name}.md`] = body;
+    const tools = /^tools: (.*)$/m
+      .exec(body)?.[1]
+      .split(",")
+      .map((t) => t.trim());
+    assert.ok(tools, `${name}: tools がある`);
+    for (const t of tools) {
+      assert.ok([...AGENT_BUILTIN_TOOLS, ...AGENT_GIT_TOOLS].includes(t), `${name}: ${t}`);
+    }
+    // 組み込みの読み取りの 3 つは、すべての定義が持つ
+    for (const t of AGENT_BUILTIN_TOOLS) assert.ok(tools.includes(t), `${name}: ${t} がない`);
+  }
+  assert.equal(
+    checkPlugin({
+      pluginDir: build(files),
+      tools: TOOLS,
+      forbidden: [],
+      requiredAgents: AGENT_REQUIRED,
+    }).join("\n"),
+    "",
   );
 });
