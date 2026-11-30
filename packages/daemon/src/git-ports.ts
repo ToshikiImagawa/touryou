@@ -126,9 +126,9 @@ export interface GitPortsOptions {
   readonly rootCwd: string;
   readonly rootNodeId: string;
   /**
-   * 再生成できるので、残っていても未保存の変更とみなさない、gitignore の対象（パスの先頭のディレクトリ名）。
-   * これ以外の gitignore の対象（`.env` など）が作業ツリーにあれば、きれいでない（回収は拒否される）。既定は
-   * `node_modules`・`dist`・`.turbo`。
+   * 再生成できるので、残っていても未保存の変更とみなさない、gitignore の対象（先頭からのパスの接頭辞。`target`・`.sdd/.cache` など）。
+   * 既定の名前（`node_modules`・`dist`・`.turbo`。入れ子も許す）に加えて使う。これ以外の gitignore の対象（`.env` など）が
+   * 作業ツリーにあれば、きれいでない（回収は拒否される）。
    */
   readonly regenerableIgnored?: readonly string[];
   /**
@@ -169,6 +169,8 @@ export interface IntegrateValue {
 }
 
 export const DEFAULT_REGENERABLE_IGNORED: readonly string[] = ["node_modules", "dist", ".turbo"];
+/** きれいでない原因として挙げる、gitignore の対象の名前の最大件数。 */
+export const IGNORED_NAMES_MAX = 5;
 
 /** 強制の回収で失われるもの（生の事実。件名は信頼できない入力で、呼び出し側が整える）。 */
 export interface LossFacts {
@@ -199,6 +201,8 @@ export interface GitPorts {
         /** 親のブランチ（上流）の名前。分からなければ省略。 */
         base?: string;
         clean: boolean;
+        /** きれいでない原因のうち、gitignore の対象の名前（先頭から数件）。人が設定の `regenerableIgnored` に足すか、消すかの手がかり。 */
+        dirtyIgnored?: readonly string[];
         worktreePath: string;
         headCommit?: string;
         headUnknown?: true;
@@ -332,7 +336,19 @@ export function createGitPorts(
       "rootCwd を、repoRoot 自身かその配下にする",
     );
   }
-  const regenerable = new Set(options.regenerableIgnored ?? DEFAULT_REGENERABLE_IGNORED);
+  const defaultNames = new Set(DEFAULT_REGENERABLE_IGNORED);
+  const extraPrefixes = options.regenerableIgnored ?? [];
+  /**
+   * `git status --ignored` の `!! <パス>` が、再生成できるものか。既定の名前（`node_modules`・`dist`・`.turbo`）は、パスのどの階層にあっても
+   * 許す（入れ子の node_modules など）。設定の名前は、先頭からのパスの接頭辞で照合する（`.sdd/.cache`・`target` など）。
+   */
+  const isRegenerable = (statusPath: string): boolean => {
+    const p = statusPath.replace(/\/$/, "");
+    return (
+      p.split("/").some((seg) => defaultNames.has(seg)) ||
+      extraPrefixes.some((x) => p === x || p.startsWith(`${x}/`))
+    );
+  };
   const onSeed =
     options.onSeed ??
     ((e) =>
@@ -500,20 +516,28 @@ export function createGitPorts(
     return lines;
   };
 
-  /** きれいか: 未保存の変更・未追跡のファイルがなく、gitignore の対象は、再生成できるもの（許可リスト）かリンクだけ。調べられなければ false。 */
-  const isClean = async (path: string): Promise<boolean> => {
+  /**
+   * きれいか: 未保存の変更・未追跡のファイルがなく、gitignore の対象は、再生成できるもの（許可リスト）かリンクだけ。調べられなければ false。
+   * `ignored` は、きれいでない原因のうち、gitignore の対象の名前（先頭から `IGNORED_NAMES_MAX` 件。人が設定に足す・消すための手がかり）。
+   */
+  const cleanState = async (
+    path: string,
+  ): Promise<{ clean: boolean; ignored: readonly string[] }> => {
     const seeded = await seededPaths(path);
     const lines = await statusLines(path, seeded);
-    return (
-      lines !== undefined &&
-      lines.every(
-        (l) =>
-          ((l.startsWith("!! ") || l.startsWith("?? ")) && seeded.has(l.slice(3))) ||
-          (l.startsWith("!! ") && regenerable.has(l.slice(3).split("/")[0] ?? "")) ||
-          isIgnoredLink(path, l),
-      )
-    );
+    if (lines === undefined) return { clean: false, ignored: [] };
+    let clean = true;
+    const ignored: string[] = [];
+    for (const l of lines) {
+      if ((l.startsWith("!! ") || l.startsWith("?? ")) && seeded.has(l.slice(3))) continue;
+      if (l.startsWith("!! ") && isRegenerable(l.slice(3))) continue;
+      if (isIgnoredLink(path, l)) continue;
+      clean = false;
+      if (l.startsWith("!! ")) ignored.push(l.slice(3));
+    }
+    return { clean, ignored: ignored.slice(0, IGNORED_NAMES_MAX) };
   };
+  const isClean = async (path: string): Promise<boolean> => (await cleanState(path)).clean;
 
   /**
    * ブランチの先端（最終コミット）。取れて SHA の形なら `headCommit`。ブランチがない（`rev-parse --verify -q` が code 1）なら、何も載せない。
@@ -569,8 +593,7 @@ export function createGitPorts(
         if (line.startsWith("?? ")) out.untracked += 1;
         else if (line.startsWith("!! ")) {
           // 再生成できる gitignore の対象（許可リスト）は、失われるものに数えない。
-          if (!regenerable.has(line.slice(3).split("/")[0] ?? "") && !isIgnoredLink(path, line))
-            out.untracked += 1;
+          if (!isRegenerable(line.slice(3)) && !isIgnoredLink(path, line)) out.untracked += 1;
         } else out.uncommitted = true;
       }
     }
@@ -1137,7 +1160,7 @@ export function createGitPorts(
         }
         const real = realOrUndefined(path);
         if (real === undefined) return undefined;
-        const clean = await isClean(path);
+        const { clean, ignored } = await cleanState(path);
         let merged = false;
         const up = await git(["rev-parse", "--abbrev-ref", `${branchOf(nodeId)}@{upstream}`]);
         if (up.code === 0 && up.stdout.trim() !== "") {
@@ -1172,6 +1195,7 @@ export function createGitPorts(
           ...(base === undefined ? {} : { base }),
           branch: branchOf(nodeId),
           clean,
+          ...(!clean && ignored.length > 0 ? { dirtyIgnored: ignored } : {}),
           worktreePath: real,
           ...(await headFields(nodeId)),
         };

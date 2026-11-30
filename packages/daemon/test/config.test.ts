@@ -105,14 +105,41 @@ describe("parseConfig（設定は厳密に検査し、不正なら起動を失�
     bad({ rootScope: { ...base.rootScope, allowedCommands: [""] } }, "rootScope");
   });
 
-  it("regenerableIgnored は、ディレクトリ名の配列（任意）", () => {
+  it("regenerableIgnored は、名前または先頭からのパスの接頭辞の配列（任意）", () => {
     const ok1 = parseConfig(
-      JSON.stringify({ ...base, regenerableIgnored: ["node_modules", "build"] }),
+      JSON.stringify({
+        ...base,
+        regenerableIgnored: [
+          "node_modules",
+          "build",
+          "packages/editor/src-tauri/target",
+          ".sdd/.cache",
+        ],
+      }),
     );
-    expect(ok1.ok && ok1.value.regenerableIgnored).toEqual(["node_modules", "build"]);
+    expect(ok1.ok && ok1.value.regenerableIgnored).toEqual([
+      "node_modules",
+      "build",
+      "packages/editor/src-tauri/target",
+      ".sdd/.cache",
+    ]);
     const none = parseConfig(JSON.stringify(base));
     expect(none.ok && none.value.regenerableIgnored).toBeUndefined();
-    for (const v of ["x", [""], ["a/b"], ["."], [".."], ["a", "a"], [1], [" a"]]) {
+    for (const v of [
+      "x",
+      [""],
+      ["/abs/path"],
+      ["a/"],
+      ["a//b"],
+      ["a/../b"],
+      ["../a"],
+      ["."],
+      [".."],
+      ["a\\b"],
+      ["a", "a"],
+      [1],
+      [" a"],
+    ]) {
       bad({ regenerableIgnored: v }, "regenerableIgnored");
     }
   });

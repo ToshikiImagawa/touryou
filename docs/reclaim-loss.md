@@ -19,7 +19,16 @@ touryou reclaim <nodeId> --yes --expect <digest>    # 表示した照合の値�
 
 - **統合されていないコミット**の数と、その件名（新しい順に 5 件まで。1 件 100 文字まで）。数は、上流（親のブランチ）との差。上流が分からなければ「数が不明」。
 - **追跡中のファイルの、未保存の変更**があるか。
-- **未追跡のファイル**の数。再生成できる gitignore の対象（`node_modules`・`dist`・`.turbo` など、daemon の設定 `regenerableIgnored`）は、数えない。それ以外の gitignore の対象（`.env` など）は、数える。
+- **未追跡のファイル**の数。再生成できる gitignore の対象（既定の `node_modules`・`dist`・`.turbo`〔入れ子も含む〕と、daemon の設定 `regenerableIgnored` に書いた名前・パスの接頭辞）は、数えない。それ以外の gitignore の対象（`.env` など）は、数える。
+
+## 回収できないとき（未保存の変更の原因が、gitignore の対象）
+
+`touryou reclaim` の事前確認（`node.reclaimPreview`）と、回収の拒否の文は、`dirty`（未保存の変更がある）の原因が gitignore の対象（ビルドの生成物など）のとき、その名前（先頭の 5 件まで。ノードごと）を出す。取れる手は 2 つ。
+
+- 再生成できるものなら、設定（`config.json`）の `regenerableIgnored` に、その名前（先頭からのパス）を足して、daemon を再起動する。
+- その除外ファイルを消してから、もう一度確認する。
+
+追跡中の変更・除外されていない未追跡のファイルが原因のときは、名前も、この手も出ない（`.gitignore` の対象ではないため）。
 
 失われるものがなければ「失われるもの: なし」。daemon が情報を返せなければ（古い daemon）、「情報が得られない」と出す。
 

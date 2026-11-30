@@ -97,8 +97,9 @@ export interface DaemonConfig {
    */
   readonly autoApprove?: AutoApproveConfig;
   /**
-   * 再生成できるので、残っていても未保存の変更とみなさない gitignore の対象（パスの先頭のディレクトリ名）。省略すると
-   * `node_modules`・`dist`・`.turbo`。これ以外の gitignore の対象（`.env` など）が作業ツリーにあれば、回収は拒否される。
+   * 再生成できるので、残っていても未保存の変更とみなさない gitignore の対象（名前、または先頭からのパスの接頭辞。
+   * 例: `target`・`.sdd/.cache`）。既定の名前（`node_modules`・`dist`・`.turbo`。入れ子も許す）に加えて使う。
+   * これ以外の gitignore の対象（`.env` など）が作業ツリーにあれば、回収は拒否される。
    */
   readonly regenerableIgnored?: readonly string[];
   /** 保管する、破棄した成果（`refs/touryou/discarded/*`）の数の上限（1〜10000）。上限に達したら、強制の回収は失敗する。省略すると 200。 */
@@ -852,16 +853,17 @@ export function parseConfig(text: string): Result<DaemonConfig, Failure> {
         (x) =>
           typeof x === "string" &&
           x !== "" &&
-          x !== "." &&
-          x !== ".." &&
-          !x.includes("/") &&
+          !x.startsWith("/") &&
+          !x.endsWith("/") &&
+          !x.includes("\\") &&
           !x.includes("\0") &&
-          x === x.trim(),
+          x === x.trim() &&
+          x.split("/").every((seg) => seg !== "" && seg !== "." && seg !== ".."),
       ) ||
       new Set(v).size !== v.length
     ) {
       return bad(
-        "regenerableIgnored は、ディレクトリ名（/ を含まない・空でない・重複なし、50 件以下）の配列",
+        "regenerableIgnored は、名前または先頭からのパスの接頭辞（絶対パス・.. ・空の要素・末尾の / を含まない・重複なし、50 件以下）の配列",
       );
     }
     regenerableIgnored = [...(v as string[])];

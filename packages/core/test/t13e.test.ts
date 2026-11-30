@@ -410,12 +410,13 @@ describe("契約（node.send・node.spawn・node.reclaimPreview・scope.decide�
     >();
   });
 
-  it("node.reclaimPreview の結果は assessReclaim の結果の構造（reclaimable・unmet・blockers）と、任意の loss・tips", () => {
+  it("node.reclaimPreview の結果は assessReclaim の結果の構造（reclaimable・unmet・blockers）と、任意の dirtyIgnored・loss・tips", () => {
     expectTypeOf<DaemonResponse<"node.reclaimPreview">>().toEqualTypeOf<
       Result<{
         reclaimable: boolean;
         unmet: readonly UnmetReason[];
         blockers: readonly Blocker[];
+        dirtyIgnored?: Readonly<Record<string, readonly string[]>>;
         loss?: readonly NodeLoss[];
         tips?: Readonly<Record<string, string>>;
       }>

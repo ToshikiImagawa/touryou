@@ -99,7 +99,7 @@ daemon（`touryou-daemon --config <設定ファイル>`）と、統合セッシ�
 | `purgeTombstone` | `true` | `node.purge` で墓標を残すか |
 | `autoPurge` | 無効 | 自動の最終削除（[`auto-purge.md`](auto-purge.md)）。有効にするなら `retentionDays` は 7 以上 |
 | `discardedRefsMax` | `200` | 保管する破棄した成果の数の上限（[`discarded-work.md`](discarded-work.md)） |
-| `regenerableIgnored` | `node_modules`・`dist`・`.turbo` | 残っていてもコミットしていない変更とみなさない gitignore の対象 |
+| `regenerableIgnored` | 既定の名前（`node_modules`・`dist`・`.turbo`。入れ子も許す）だけ | 残っていてもコミットしていない変更とみなさない gitignore の対象を足す。名前、または先頭からのパスの接頭辞（例: `target`・`packages/editor/src-tauri/target`・`.sdd/.cache`）の配列。既定の名前に**加えて**使う。絶対パス・`..`・空の要素・末尾の `/`・重複は断る（50 件まで）。追跡中の変更・除外されていない未追跡のファイルは、この設定があっても、未保存の変更のまま |
 | `digest` | 有効（`intervalSec: 30` など） | 配下の要約（[`digest.md`](digest.md)） |
 | `wake` | 無効 | 中間統合ノードを起こす（[`digest.md`](digest.md)） |
 | `rateLimit` | 常に有効（主体ごと容量 60・毎秒 20 など） | 窓口の回数の制限の調整（[`rate-limit.md`](rate-limit.md)） |

@@ -158,25 +158,91 @@ describe("gitignore の対象（再生成できるものだけ許す）", () => 
     expect(existsSync(join(s.repoRoot, ".envrc"))).toBe(true);
   });
 
-  it("許可リストは指定できる。入れ子の同名（src/dist）は許可されない", async () => {
-    const s0 = setup();
-    withIgnore(s0, "build", "dist");
+  const portsWith = (s: ReturnType<typeof setup>, regenerableIgnored?: readonly string[]) => {
     const made = createGitPorts({
-      repoRoot: s0.repoRoot,
-      worktreeRoot: s0.worktreeRoot,
-      rootCwd: s0.repoRoot,
+      repoRoot: s.repoRoot,
+      worktreeRoot: s.worktreeRoot,
+      rootCwd: s.repoRoot,
       rootNodeId: "root",
-      regenerableIgnored: ["build"],
+      ...(regenerableIgnored === undefined ? {} : { regenerableIgnored }),
     });
     if (!made.ok) throw new Error(made.error.cause);
-    const p = await made.value.provisionWorktree({ parentId: "root", nodeId: "c1" });
+    return made.value;
+  };
+  const provisionWith = async (ports: ReturnType<typeof portsWith>, id: string) => {
+    const p = await ports.provisionWorktree({ parentId: "root", nodeId: id });
     if (!p.ok) throw new Error("provision");
-    mkdirSync(join(p.value.worktreePath, "build"));
-    writeFileSync(join(p.value.worktreePath, "build", "b"), "b\n");
-    expect((await made.value.factsFor("c1"))?.clean).toBe(true);
-    mkdirSync(join(p.value.worktreePath, "dist"));
-    writeFileSync(join(p.value.worktreePath, "dist", "d"), "d\n");
-    expect((await made.value.factsFor("c1"))?.clean).toBe(false); // dist は、この設定では許可リストにない
+    return p.value.worktreePath;
+  };
+  const put = (root: string, rel: string) => {
+    mkdirSync(join(root, ...rel.split("/").slice(0, -1)), { recursive: true });
+    writeFileSync(join(root, rel), "x\n");
+  };
+
+  it("設定の名前は、既定の名前（node_modules・dist・.turbo）に加えて使う", async () => {
+    const s = setup();
+    withIgnore(s, "build", "dist", "other");
+    const ports = portsWith(s, ["build"]);
+    const p = await provisionWith(ports, "c1");
+    put(p, "build/b");
+    put(p, "dist/d"); // 既定の名前は、設定があっても許す
+    expect((await ports.factsFor("c1"))?.clean).toBe(true);
+    put(p, "other/o"); // 設定にない除外ファイルは、きれいでない
+    const f = await ports.factsFor("c1");
+    expect(f?.clean).toBe(false);
+    expect(f?.dirtyIgnored).toEqual(["other/"]);
+  });
+
+  it("入れ子の node_modules・dist は許す（既定の名前は、どの階層でも）", async () => {
+    const s = setup();
+    withIgnore(s, "node_modules", "dist");
+    const p = await provision(s, "c1");
+    put(p, "packages/a/node_modules/x.js");
+    put(p, "packages/a/dist/o.js");
+    expect((await s.ports.factsFor("c1"))?.clean).toBe(true);
+    expect((await s.ports.lossFor("c1"))?.untracked).toBe(0);
+  });
+
+  it("設定の名前は、先頭からのパスの接頭辞で照合する（入れ子の同名・部分一致は許さない）", async () => {
+    const s = setup();
+    withIgnore(s, "target", ".cache");
+    const ports = portsWith(s, ["packages/editor/src-tauri/target", ".sdd/.cache"]);
+    const p = await provisionWith(ports, "c1");
+    put(p, "packages/editor/src-tauri/target/debug/a");
+    put(p, ".sdd/.cache/x");
+    expect((await ports.factsFor("c1"))?.clean).toBe(true);
+    put(p, "target/t"); // 先頭からでない（接頭辞に合わない）
+    const f = await ports.factsFor("c1");
+    expect(f?.clean).toBe(false);
+    expect(f?.dirtyIgnored).toEqual(["target/"]);
+    expect((await ports.lossFor("c1"))?.untracked).toBe(1);
+  });
+
+  it("追跡中の変更・除外されていない未追跡のファイルは、設定の名前があっても、きれいでない", async () => {
+    const s = setup();
+    withIgnore(s, "build");
+    const ports = portsWith(s, ["build"]);
+    const p = await provisionWith(ports, "c1");
+    put(p, "build/b");
+    expect((await ports.factsFor("c1"))?.clean).toBe(true);
+    put(p, "untracked.txt");
+    const f = await ports.factsFor("c1");
+    expect(f?.clean).toBe(false);
+    expect(f?.dirtyIgnored).toBeUndefined(); // 原因は、除外ファイルではない
+  });
+
+  it("既定のまま（設定なし）は、node_modules・dist・.turbo だけを許し、ほかの除外ファイルは名前つきで dirty", async () => {
+    const s = setup();
+    withIgnore(s, "node_modules", "dist", ".turbo", "target");
+    const p = await provision(s, "c1");
+    put(p, "node_modules/x.js");
+    put(p, "dist/o.js");
+    put(p, ".turbo/t");
+    expect((await s.ports.factsFor("c1"))?.clean).toBe(true);
+    put(p, "target/t");
+    const f = await s.ports.factsFor("c1");
+    expect(f?.clean).toBe(false);
+    expect(f?.dirtyIgnored).toEqual(["target/"]);
   });
 });
 

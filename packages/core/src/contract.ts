@@ -363,6 +363,11 @@ export interface OperationMap {
       reclaimable: boolean;
       unmet: readonly UnmetReason[];
       blockers: readonly Blocker[];
+      /**
+       * `dirty` の原因のうち、gitignore の対象の名前（nodeId → 先頭から数件）。人が、設定の `regenerableIgnored` に足すか、
+       * その除外ファイルを消すかを決める手がかり。追跡中の変更・除外されていない未追跡のファイルは載らない。原因がなければ省略。
+       */
+      dirtyIgnored?: Readonly<Record<string, readonly string[]>>;
       loss?: readonly NodeLoss[];
       /**
        * 人間のロールにだけ返す。対象と配下の、作業ツリーを持ち、ブランチの先端（最終コミット）を取れたノードの先端（nodeId → SHA）。

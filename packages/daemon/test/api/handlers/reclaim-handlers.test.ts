@@ -330,6 +330,37 @@ describe("node.reclaimPreview（回収の事前確認。何も変えない）", 
     expect(r.removed).toEqual([]);
   });
 
+  it("dirty の原因が gitignore の対象なら、その名前（先頭の数件）を、事前確認と拒否の文に出し、人が取れる手を添える（#340）", async () => {
+    const facts = {
+      a: {
+        merged: true,
+        clean: false,
+        dirtyIgnored: ["target/", ".sdd/.cache/"],
+        worktreePath: `${WT}/a`,
+      },
+    };
+    const r = rig({ facts });
+    const pre = await r.call("node.reclaimPreview", { nodeId: "a" });
+    expect(pre.value).toMatchObject({
+      reclaimable: false,
+      unmet: ["dirty"],
+      blockers: [],
+      dirtyIgnored: { a: ["target/", ".sdd/.cache/"] },
+    });
+    const res = await r.call("node.reclaim", { nodeId: "a" }, "root");
+    expect(res.ok).toBe(false);
+    expect(res.error?.cause).toContain("target/");
+    expect(res.error?.cause).toContain(".sdd/.cache/");
+    expect(res.error?.nextActions.join("\n")).toContain("regenerableIgnored");
+    expect(res.error?.nextActions.join("\n")).toContain("消して");
+    // 原因が除外ファイルでない dirty（追跡中の変更・未追跡のファイル）には、名前も手も出さない
+    const plain = rig({ facts: { a: { merged: true, clean: false, worktreePath: `${WT}/a` } } });
+    const p = await plain.call("node.reclaimPreview", { nodeId: "a" });
+    expect(p.value.dirtyIgnored).toBeUndefined();
+    const pr = await plain.call("node.reclaim", { nodeId: "a" }, "root");
+    expect(pr.error?.nextActions.join("\n")).not.toContain("regenerableIgnored");
+  });
+
   it("満たしていない条件と原因を、構造で返す（未統合・未保存の変更・プロセス・事実なし）", async () => {
     const dirty = rig({ facts: { a: { merged: true, clean: false, worktreePath: `${WT}/a` } } });
     const d = await dirty.call("node.reclaimPreview", { nodeId: "a" });

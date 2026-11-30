@@ -33,7 +33,7 @@ export const RESULT_KEYS: ResultKeys = {
   "config.reload": ["changed", "restartRequired", "overLimit"],
   "policy.ruleChange": ["changed"],
   "node.review": ["state"],
-  "node.reclaimPreview": ["reclaimable", "unmet", "blockers", "loss", "tips"],
+  "node.reclaimPreview": ["reclaimable", "unmet", "blockers", "dirtyIgnored", "loss", "tips"],
   "node.reclaim": ["reclaimed"],
   "node.reclaimBatchPreview": ["candidates", "digest"],
   "node.reclaimBatch": ["reclaimed", "failed"],

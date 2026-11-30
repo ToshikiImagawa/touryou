@@ -39,7 +39,7 @@ import {
   sanitizeText,
   type UnmetReason,
 } from "@touryou/core";
-import type { LossFacts } from "../../git-ports.js";
+import { IGNORED_NAMES_MAX, type LossFacts } from "../../git-ports.js";
 import type { ProcessProbe } from "../../sdk/lsof-probe.js";
 import type { HandlerRequest } from "../server.js";
 import { appendAtomically, deriveId, fail, type LogPort, notice } from "./context.js";
@@ -60,6 +60,8 @@ export type WorktreeFacts = Omit<ReclaimNodeFacts, "discarded"> & {
   readonly gone?: true;
   /** `merged` の根拠。祖先判定か、統合済みの証拠（PR の head・人の宣言）か。 */
   readonly mergedBy?: "ancestor" | "evidence";
+  /** きれいでない原因のうち、gitignore の対象の名前（先頭から数件）。 */
+  readonly dirtyIgnored?: readonly string[];
   /** 子のブランチ名（一括の回収の候補に出す。CLI が gh で PR を探す手がかり）。 */
   readonly branch?: string;
   /** 親のブランチ（上流）の名前（CLI が、PR の base ブランチと突き合わせる）。 */
@@ -136,7 +138,15 @@ interface Unmet {
   readonly nodeId: string;
   readonly unmet: readonly UnmetReason[];
   readonly blockers: readonly Blocker[];
+  /** `dirty` の原因のうち、gitignore の対象の名前（先頭から数件。人が設定の `regenerableIgnored` に足すか、消すかの手がかり）。 */
+  readonly ignored?: readonly string[];
 }
+
+/** 原因の gitignore の対象を、`Unmet` に載せる形にする（なければ何も載せない）。 */
+const ignoredOf = (f: WorktreeFacts | undefined): { ignored?: readonly string[] } =>
+  f?.clean === false && f.dirtyIgnored !== undefined && f.dirtyIgnored.length > 0
+    ? { ignored: f.dirtyIgnored.map((x) => sanitizeText(x, LIMITS.lossSubjectLength)) }
+    : {};
 
 /** 対象と配下を、配下から先（後順。兄弟は作成順）に並べる。 */
 function postOrder(nodes: readonly NodeRecord[], targetId: string): NodeRecord[] {
@@ -161,7 +171,11 @@ const describeUnmet = (list: readonly Unmet[]): string =>
         .filter((b) => !(b.kind === "node" && b.nodeId === u.nodeId))
         .map(blockerText)
         .join("、");
-      return `ノード ${u.nodeId}: ${reasons}${who === "" ? "" : `（${who}）`}`;
+      const ignored =
+        u.ignored === undefined || u.ignored.length === 0
+          ? ""
+          : `（原因の gitignore の対象: ${u.ignored.join("、")}${u.ignored.length >= IGNORED_NAMES_MAX ? " など" : ""}）`;
+      return `ノード ${u.nodeId}: ${reasons}${who === "" ? "" : `（${who}）`}${ignored}`;
     })
     .join("／");
 
@@ -354,7 +368,7 @@ export function createReclaimHandlers(deps: ReclaimHandlerDeps) {
     const unmet: Unmet[] = [];
     for (const n of plan) {
       if (n.state === "archived") continue;
-      const { result: r } = await assessNode([...virtual.values()], open, n.id, discarded);
+      const { result: r, facts } = await assessNode([...virtual.values()], open, n.id, discarded);
       if (!r.ok) {
         unmet.push({ nodeId: n.id, unmet: ["stateNotEligible"], blockers: [] });
         continue;
@@ -363,7 +377,12 @@ export function createReclaimHandlers(deps: ReclaimHandlerDeps) {
         virtual.set(n.id, { ...n, state: "reclaimable" });
       } else if (!r.value.unmet.every((u) => u === "descendantsNotReclaimable")) {
         // 配下だけが原因のノードは、原因の配下が自分で名指しされるので、重ねて挙げない。
-        unmet.push({ nodeId: n.id, unmet: r.value.unmet, blockers: r.value.blockers });
+        unmet.push({
+          nodeId: n.id,
+          unmet: r.value.unmet,
+          blockers: r.value.blockers,
+          ...ignoredOf(facts),
+        });
       }
     }
     return { plan, unmet };
@@ -442,6 +461,12 @@ export function createReclaimHandlers(deps: ReclaimHandlerDeps) {
     if (list.some((u) => u.unmet.includes("processesUnknown"))) {
       actions.push(
         "作業ツリーでプロセスが動いていないか、lsof が使えるか（時間切れでないか）を確かめてから、もう一度確認する",
+      );
+    }
+    // 原因が gitignore の対象（ビルドの生成物など）のとき: 設定に足すか、消すか（追跡している変更・除外されていない未追跡のファイルは、この手では直らない）。
+    if (list.some((u) => u.ignored !== undefined && u.ignored.length > 0)) {
+      actions.push(
+        "再生成できる除外ファイルなら、設定（config.json）の regenerableIgnored に名前（先頭からのパス）を足して daemon を再起動する。または、その除外ファイルを消してから、もう一度確認する",
       );
     }
     actions.push("条件を満たしてから、もう一度確認する");
@@ -562,6 +587,9 @@ export function createReclaimHandlers(deps: ReclaimHandlerDeps) {
       ) {
         reasons.push("descendantsNotReclaimable"); // 配下に回収できないノードがある（対象の条件 5）
       }
+      const dirtyIgnored = Object.fromEntries(
+        unmet.filter((u) => u.ignored !== undefined).map((u) => [u.nodeId, u.ignored]),
+      ) as Record<string, readonly string[]>;
       const blockers = unmet.flatMap((u) => [
         ...u.blockers,
         ...(u.nodeId === nodeId
@@ -579,6 +607,7 @@ export function createReclaimHandlers(deps: ReclaimHandlerDeps) {
           reclaimable: unmet.length === 0,
           unmet: reasons,
           blockers,
+          ...(Object.keys(dirtyIgnored).length === 0 ? {} : { dirtyIgnored }),
           ...(loss === undefined ? {} : { loss }),
           ...(tips === undefined || Object.keys(tips).length === 0 ? {} : { tips }),
         },
@@ -903,6 +932,7 @@ export function createReclaimHandlers(deps: ReclaimHandlerDeps) {
                   nodeId: n.id,
                   unmet: again.result.value.unmet,
                   blockers: again.result.value.blockers,
+                  ...ignoredOf(again.facts),
                 },
               ]
             : [{ nodeId: n.id, unmet: ["stateNotEligible"], blockers: [] }];
