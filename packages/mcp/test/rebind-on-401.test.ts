@@ -94,7 +94,7 @@ describe("紐付けのあとの 401（daemon の再起動など）", () => {
     expect(res.isError).toBe(false);
     expect(r.state.binds).toBe(2);
     expect(await r.names()).toContain("report_progress");
-    expect(await r.names()).not.toContain("child_bind");
+    expect(await r.names()).toContain("child_bind"); // 紐付け済みでも、結び直しのために残る（#344）
   });
 
   it("結び直しが通らなければ、紐付けが外れたと出す（MCP の接続の問題ではない）", async () => {

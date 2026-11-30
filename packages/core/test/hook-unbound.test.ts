@@ -44,6 +44,31 @@ describe("node.hookUnbound（フックの結び付けを外した記録）", () 
     );
   });
 
+  it("結んだ session_id（node.sessionBound）も外す。トークンなしのフックが引く記録が残らない（#344）", () => {
+    const sessionId = "11111111-2222-4333-8444-555555555555";
+    const events = base();
+    events.push(ev({ type: "node.sessionBound", payload: { nodeId: "a", sessionId } }));
+    const bound = foldEvents(events);
+    if (!bound.ok) throw new Error("fold failed");
+    expect(bound.value.nodes.find((n) => n.id === "a")?.sessionId).toBe(sessionId);
+    events.push(unbound("a", true, { human: true }));
+    const after = foldEvents(events);
+    if (!after.ok) throw new Error("fold failed");
+    const a = after.value.nodes.find((n) => n.id === "a");
+    expect(a).toBeDefined();
+    expect(a?.sessionId).toBeUndefined();
+    expect("sessionId" in (a ?? {})).toBe(false);
+    // ほかのノードには触れない
+    expect(after.value.nodes.find((n) => n.id === "root")).toEqual(
+      bound.value.nodes.find((n) => n.id === "root"),
+    );
+    // 外したあとに結び直せば、また記録される
+    events.push(ev({ type: "node.sessionBound", payload: { nodeId: "a", sessionId } }));
+    const again = foldEvents(events);
+    if (!again.ok) throw new Error("fold failed");
+    expect(again.value.nodes.find((n) => n.id === "a")?.sessionId).toBe(sessionId);
+  });
+
   it("payload の形が違う・未知のノードは、拒否する", () => {
     for (const bad of [unbound("a", "yes", SYS), unbound("", true, SYS)]) {
       const r = foldEvents([...base(), bad]);

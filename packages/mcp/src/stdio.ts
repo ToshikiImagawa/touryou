@@ -503,8 +503,8 @@ export function openPendingStdioSession(
   let noArgBinding: Promise<Result<Relay>> | undefined;
   const bind = (argNodeId: unknown, argCode: unknown): Promise<Result<Relay>> => {
     if (argNodeId !== undefined || argCode !== undefined) return bindWithArgs(argNodeId, argCode);
-    const bound = alreadyBound();
-    if (bound !== undefined) return Promise.resolve(bound);
+    const cred = store.get();
+    if (cred !== undefined) return relinkSession(cred);
     noArgBinding ??= bindWithoutArgs()
       // 先に通った側があれば、失敗にしない
       .then((r) => (r.ok ? r : (alreadyBound() ?? r)))
@@ -512,6 +512,28 @@ export function openPendingStdioSession(
         noArgBinding = undefined;
       });
     return noArgBinding;
+  };
+  /**
+   * 紐付け済みのときの、引数なしの `child_bind`（#344）。mcp の紐付けは済んでいても、フックが session_id で引く記録が、いまの
+   * セッションと食い違うことがある（/clear・--resume・--bg の再開で session_id が変わった）。その食い違いを、自分のトークンを添えて
+   * daemon に頼み、いまのセッションの ID に結び直す。記録がすでに合っていれば、daemon は何も足さずに成功を返す。
+   * セッションの ID が取れない（環境変数がない）ときは、結び直せないので、これまでどおり成功として返す。
+   */
+  const relinkSession = async (cred: ChildCredential): Promise<Result<Relay>> => {
+    // 自動の紐付け・401 の復旧の結び直しと重ならないように、同じ入れ物（rebinding）を共有する
+    if (rebinding === undefined) {
+      rebinding = (async (): Promise<Result<ChildCredential> | undefined> => {
+        const r = await rebindChild(childBindOptions(), cred.nodeId, cred.token);
+        if (r?.ok !== true) return r;
+        const installed = install(r.value);
+        return installed.ok ? r : installed;
+      })().finally(() => {
+        rebinding = undefined;
+      });
+    }
+    const re = await rebinding;
+    if (re === undefined) return ok(boundRelay(cred.nodeId));
+    return re.ok ? ok(boundRelay(re.value.nodeId)) : re;
   };
   /** 引数あり（Desktop の文面など）: 渡されたノードの ID とコードで紐付ける。 */
   const bindWithArgs = async (nodeId: unknown, code: unknown): Promise<Result<Relay>> => {

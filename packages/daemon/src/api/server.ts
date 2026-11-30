@@ -133,8 +133,8 @@ export type ApiLogEvent =
       readonly event: "bindSucceeded";
       readonly nodeId: string;
       readonly at: string;
-      /** `rebind`: コードなしのつなぎ直し（#145）。コードでの紐付けは省略。 */
-      readonly route?: "rebind";
+      /** `rebind`: コードなしのつなぎ直し（#145）。`relink`: トークンを添えた、session_id の結び直し（#344）。コードでの紐付けは省略。 */
+      readonly route?: "rebind" | "relink";
     }
   /** `POST /v1/request` を、画面のセッション（`touryou ui` のチケットから交換したもの）で受けた。トークン・チケットは書かない。 */
   | {
@@ -327,6 +327,18 @@ export interface ApiDeps {
    * 解決にするのに使う（#189。トークンの発行ではなく、結び直しの成功で解決にする）。例外は応答を変えない。
    */
   readonly onRebindSucceeded?: (nodeId: string) => void;
+  /**
+   * 紐付け済みの子のセッションの ID が、フックの session_id（記録の `node.sessionBound`）と食い違ったときの、結び直し（#344）。
+   * 渡すと、`POST /v1/bind` の「コードなし」は、**そのノードの有効なトークンを `Authorization: Bearer` で添えた**ときに限り、
+   * 記録の session_id と違っていても受け付ける（トークンの持ち主が自分のセッションを名乗る。ほかの生きているノードの session_id は
+   * `bindSessionOk` が断る）。この関数は、そのノードがトークンなしのフックの結び直しの対象か（Desktop の子は偽）を答える。
+   */
+  readonly sessionRelinkOk?: (nodeId: string) => boolean;
+  /** 上の結び直しが成功した（トークンを出し直した）あとにだけ呼ぶ。session_id の記録（`node.sessionBound`）に使う。例外は応答を変えない。 */
+  readonly onSessionRelinked?: (
+    nodeId: string,
+    info: { readonly sessionId: string; readonly cwd?: string },
+  ) => void;
   /**
    * 紐付けのコードが無効だった（形は正しいノード ID で、コードが合わない・期限切れ・daemon の再起動で失われた）。紐付けの
    * やり直しの流れ（受信箱に「紐付けをやり直して」を出す）に使う。応答は変えない（理由を外に出さない）。
@@ -1223,7 +1235,12 @@ export function createApiServer(deps: ApiDeps): ApiServer {
       // 本文を読んでいるあいだに、トークンが発行し直された・失効したなら、この要求では結ばない。認証からここまでは
       // 非同期（本文の読み込み）なので、もう一度確かめる。ここから結ぶまでは同期の処理なので、間に発行し直されることはない。
       const again = hookPrincipal(token);
-      if (again === undefined || again.role !== "child" || again.nodeId !== principal.nodeId) {
+      // ロールも最初の認証と同じでなければならない（サブ統括は統合ロール。子だけを通すと、サブ統括が常に拒否される）
+      if (
+        again === undefined ||
+        again.role !== principal.role ||
+        again.nodeId !== principal.nodeId
+      ) {
         counters.count("authFailed", "principalRejected");
         return reject(
           res,
@@ -1334,7 +1351,10 @@ export function createApiServer(deps: ApiDeps): ApiServer {
     if (hit === undefined || hit.worktree === undefined) return none({ noneReason: "unbound" });
     const state = deps.getState();
     const node = state.nodes.find((n) => n.id === hit.nodeId);
-    if (node === undefined || node.role === "integrator") return none({ noneReason: "unbound" });
+    // 通すのは、子と、親を持つ統合ノード（サブ統括）。トークンの経路（handleHook）と同じ規則。親を持たない根は範囲を持たない
+    if (node === undefined || (node.role === "integrator" && (node.parentId ?? null) === null)) {
+      return none({ noneReason: "unbound" });
+    }
     const live = stateOf(state, hit.nodeId);
     if (live !== "running" && live !== "waiting") {
       return none({ noneReason: "notLive", ...(live === undefined ? {} : { state: live }) });
@@ -1955,8 +1975,16 @@ export function createApiServer(deps: ApiDeps): ApiServer {
         ? "integrator"
         : "child";
     if (b?.bindCode === undefined) {
+      // そのノードの有効なトークンを添えた結び直し（#344）。トークンが、このノードのものであるときだけ、記録の session_id と
+      // 違っていても通す（/clear・--resume で session_id が変わったあと、フックが未紐付けと拒否し続けるのを、子が自力で戻す）
+      const bearerPrincipal = deps.credentials.authenticate(parseBearer(req.headers.authorization));
+      const relink =
+        bearerPrincipal !== undefined &&
+        bearerPrincipal.role !== "human" &&
+        bearerPrincipal.nodeId === nodeId &&
+        deps.sessionRelinkOk?.(nodeId) === true;
       const ok =
-        deps.rebindOk?.(nodeId, b?.sessionId as string) === true &&
+        (relink || deps.rebindOk?.(nodeId, b?.sessionId as string) === true) &&
         checkPrincipal({ role: bindRoleOf(nodeId), nodeId }, deps.getState()).ok;
       if (!ok) {
         rebindLost();
@@ -1982,7 +2010,17 @@ export function createApiServer(deps: ApiDeps): ApiServer {
           { "www-authenticate": "Bearer" },
         );
       }
-      log({ event: "bindSucceeded", nodeId, at: now(), route: "rebind" });
+      log({ event: "bindSucceeded", nodeId, at: now(), route: relink ? "relink" : "rebind" });
+      if (relink) {
+        try {
+          deps.onSessionRelinked?.(nodeId, {
+            sessionId: b?.sessionId as string,
+            ...(typeof b?.cwd === "string" ? { cwd: b.cwd } : {}),
+          });
+        } catch {
+          // 記録の失敗で、応答を変えない
+        }
+      }
       try {
         deps.onRebindSucceeded?.(nodeId);
       } catch {

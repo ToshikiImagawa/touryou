@@ -143,7 +143,7 @@
 | H2 | 範囲外の書き込みの拒否と記録 | `Write`（`b.txt`）が拒否され、理由がモデルに伝わる。`scope.violation` が記録され、親の受信箱に violation が 1 件載る。未知のツール（例: `WebFetch`）は `node.toolDenied` | 親の受信箱（親の `inbox_fetch`、または画面の受信箱）と記録を見る |
 | H4 | daemon 停止のときのフェイルクローズ | PreToolUse はすべて拒否される（「届かない」）。Stop は止めない（セッションを終えられる） | daemon を止めて、`Read` と `Write` を頼む。ツールが実行されないこと |
 | H5 | 環境変数 | 片方だけ: 拒否 | `eval` のあと、`unset TOURYOU_NODE_TOKEN` して起動し、ツールが拒否されること |
-| H6 | `session_id` の結び付け | 同じトークンで別のセッションを起動すると 403（`hookSessionMismatch`）。同じセッションで `/clear`・`--resume` をして `session_id` が変わると拒否され、`touryou hook-unbind <nodeId>`（または画面のボタン・親の `node_hookUnbind`）のあと、新しいセッションが通る（記録に `node.hookUnbound`）。`touryou hook-env` で発行し直すと、古いフック用トークンは 401 になる。結び付いている ID の `--resume` は通る | 2 つ目の CLI セッションを、同じ環境変数で起動する。続けて `/clear`・`--resume`・`hook-unbind`・`hook-env` の発行し直しを順に試す |
+| H6 | `session_id` の結び付け | 同じトークンで別のセッションを起動すると 403（`hookSessionMismatch`）。同じセッションで `/clear`・`--resume` をして `session_id` が変わると拒否され、`touryou hook-unbind <nodeId>`（または画面のボタン・親の `node_hookUnbind`）のあと、新しいセッションが通る（記録に `node.hookUnbound`）。`touryou hook-env` で発行し直すと、古いフック用トークンは 401 になる。結び付いている ID の `--resume` は通る。紐付け済みの子（サブ統括も）が `/clear` のあとフックに拒否されたら、`child_bind` を引数なしで呼ぶと結び直されて通る（#344。実機は未確認） | 2 つ目の CLI セッションを、同じ環境変数で起動する。続けて `/clear`・`--resume`・`hook-unbind`・`hook-env` の発行し直しを順に試す |
 
 注: 本文の上限（1 MiB）を超えた要求の 413 は、daemon が本文を読まずに接続を閉じるため、スクリプトからは「届かない」扱いになることがある（どちらでも PreToolUse は拒否）。
 

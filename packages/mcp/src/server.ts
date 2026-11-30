@@ -144,9 +144,9 @@ const asValue = (v: unknown) => ({
 });
 
 /** `whoami`: 引数なし。呼ぶたびに daemon に尋ねる。nodeId がない（古い daemon）・ロールが接続のロールと違うときは、失敗にする。 */
-/** 紐付けのあとの一言（child_bind が道具の一覧から消えるのは、mcp が切れたからではない）。 */
+/** 紐付けのあとの一言（touryou の道具が「紐付け済み」と答えるのは、フックの記録と合っているとは限らない。#344）。 */
 export const BOUND_NOTE =
-  "紐付け済み。child_bind は道具の一覧から消える（mcp が切れたのではない）。ほかの子の道具はそのまま使える";
+  "紐付け済み（mcp が切れたのではない）。ほかの子の道具はそのまま使える。touryou のフックが「まだ紐付けが済んでいない」と拒否するときだけ、child_bind を引数なしで呼ぶと、いまのセッションに結び直す";
 
 async function whoamiTool(deps: { role: McpRole; relay: Relay; bound?: boolean }, args: unknown) {
   if (
@@ -253,6 +253,18 @@ export function createToolServer(init: ToolServerDeps): Server {
     return ok("applied" as const);
   });
   const bindTool = async (args: unknown) => {
+    // 紐付け済みで引数なし: フックが引く記録（session_id）との食い違いを、自分のトークンで結び直す（#344）。フックが「まだ紐付けが
+    // 済んでいない」と拒否するのに、mcp は紐付け済みで child_bind が隠れる行き止まりを、子が自力で抜けるための道
+    if (
+      deps.bound &&
+      init.bindChild !== undefined &&
+      (args === undefined ||
+        (typeof args === "object" && args !== null && Object.keys(args).length === 0))
+    ) {
+      const r = await init.bindChild(undefined, undefined);
+      if (!r.ok) return asError(r.error);
+      return asValue(boundValue(deps.boundId, deps.role));
+    }
     // mcp の自動の紐付けが先に済んでいた: 子の AI の child_bind は、失敗にせず、成功と同じ結果を返す（競合しても失敗扱いにしない）
     if (deps.bound && deps.auto) return asValue(boundValue(deps.boundId, deps.role));
     if (init.bindChild === undefined || deps.bound) {
@@ -309,13 +321,14 @@ export function createToolServer(init: ToolServerDeps): Server {
   };
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: [
-      ...(init.bindChild === undefined || deps.bound
+      ...(init.bindChild === undefined
         ? []
         : [
             {
               name: CHILD_BIND_TOOL,
-              description:
-                "CLI の子の紐付け。最初の番で、作業を始める前に、引数なしで 1 回だけ呼ぶ（コードは、この道具が作業ツリーのファイルから読む。会話にコードを書かない）。Desktop の文面などで nodeId と bindCode が渡されたときだけ、両方を渡す。成功すると、子の道具が使えるようになる",
+              description: deps.bound
+                ? "紐付け済みのセッションの結び直し。touryou のフックが「まだ紐付けが済んでいない」と拒否するときだけ、引数なしで 1 回呼ぶ（/clear・--resume などでセッションの ID が変わると、フックの記録と食い違う。この道具が、いまのセッションに結び直す）。フックが通っているときは呼ばない"
+                : "CLI の子の紐付け。最初の番で、作業を始める前に、引数なしで 1 回だけ呼ぶ（コードは、この道具が作業ツリーのファイルから読む。会話にコードを書かない）。Desktop の文面などで nodeId と bindCode が渡されたときだけ、両方を渡す。成功すると、子の道具が使えるようになる",
               inputSchema: {
                 type: "object" as const,
                 properties: {

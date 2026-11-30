@@ -25,6 +25,12 @@ const state = (): OrchState => {
       type: "node.created",
       payload: { nodeId: "a", role: "implement", parentId: "root", dependsOn: [] },
     }),
+    // サブ統括（親のいる統合ノード）
+    ev({
+      type: "node.created",
+      payload: { nodeId: "m", role: "integrator", parentId: "root", dependsOn: [] },
+    }),
+    ev({ type: "node.stateChanged", payload: { nodeId: "m", event: { type: "start" } } }),
   ]);
   if (!r.ok) throw new Error(r.error.code);
   return r.value;
@@ -61,6 +67,7 @@ const start = async (
     logs,
     child: credentials.issueNodeToken("a", "child"),
     root: credentials.issueNodeToken("root", "integrator"),
+    sub: credentials.issueNodeToken("m", "integrator"),
   };
 };
 
@@ -123,6 +130,18 @@ describe("POST /v1/hook（ファイルで設定するフック）", () => {
     expect((await post(r.url, "x".repeat(40), pre("Read", {}))).status).toBe(401);
     expect((await post(r.url, r.root, pre("Read", {}))).status).toBe(403);
     expect((await post(r.url, HUMAN, pre("Read", {}))).status).toBe(403);
+  });
+
+  it("サブ統括（親のいる統合ノード）のトークンは、子と同じに判定に流し、session_id を結ぶ（#344。再確認で unauthenticated にしない）", async () => {
+    calls.length = 0;
+    const r = await start(policy);
+    const ok = await post(r.url, r.sub, pre("Read", { file_path: "a" }, "s-m"));
+    expect(ok).toEqual({ status: 200, json: { ok: true, value: { decision: "allow" } } });
+    const ng = await post(r.url, r.sub, pre("Write", { file_path: "x" }, "s-m"));
+    expect(ng.json).toEqual({ ok: true, value: { decision: "deny", reason: "範囲外" } });
+    expect(calls.map((c) => c[0])).toEqual(["m", "m"]);
+    // 結んだ session_id と違うものは、子と同じに 403
+    expect((await post(r.url, r.sub, pre("Read", {}, "s-other"))).status).toBe(403);
   });
 
   it("最初の session_id にノードを結び、別の session_id は 403 で拒否して記録する（ID は記録に出さない）", async () => {

@@ -68,6 +68,27 @@ describe("node.hookUnbind（フックの結び付けを外す）", () => {
     ]);
   });
 
+  it("トークンなしのフックが引く記録（node.sessionBound）も外し、メモリの結び付けがなくても unbound: true を返す（#344）", () => {
+    const r = rig();
+    const sessionId = "11111111-2222-4333-8444-555555555555";
+    const bound = r.log.append({
+      requestId: `seed-${++n}`,
+      actor: SYS,
+      body: { type: "node.sessionBound", payload: { nodeId: "a", sessionId } },
+    });
+    if (!bound.ok) throw new Error(bound.error.code);
+    expect(r.log.state().nodes.find((x) => x.id === "a")?.sessionId).toBe(sessionId);
+    // メモリのトークン経路の結び付けはない（SessionBinder は空）。記録だけがある
+    expect(r.sessions.has("a")).toBe(false);
+    expect(r.call("human", "a")).toEqual({ ok: true, value: { unbound: true, duplicate: false } });
+    expect(r.log.state().nodes.find((x) => x.id === "a")?.sessionId).toBeUndefined();
+    expect(r.unboundEvents()).toEqual([
+      { actor: { human: true }, payload: { nodeId: "a", hadBinding: true } },
+    ]);
+    // 外したあとは、記録がないので、unbound: false
+    expect(r.call("human", "a")).toEqual({ ok: true, value: { unbound: false, duplicate: false } });
+  });
+
   it("祖先の統合ノードは外せる（記録の actor はその統合ノード）。部分木の外・自分自身は 403", () => {
     const r = rig();
     r.sessions.check("a", "s-1");

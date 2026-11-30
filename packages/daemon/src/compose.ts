@@ -2353,6 +2353,13 @@ export function createDaemon(config: DaemonConfig, deps: DaemonDeps): Result<Dae
           // attach で mcp が入れ替わった CLI の子の、コードなしのつなぎ直し（#145）。Desktop の子には効かせない
           rebindOk: (nodeId: string, sessionId: string) =>
             nodeRuntimeOf(nodeId) !== "desktop" && sessionBindings.matches(nodeId, sessionId),
+          // 紐付け済みの子が、フックの session_id との食い違い（#344）を、自分のトークンで結び直す。Desktop の子には効かせない
+          sessionRelinkOk: (nodeId: string) => nodeRuntimeOf(nodeId) !== "desktop",
+          onSessionRelinked: (nodeId: string, info: { sessionId: string; cwd?: string }) => {
+            // 記録と同じ session_id なら、記録し直さない（child_bind を呼ぶたびに記録が増えないように）
+            if (sessionBindings.matches(nodeId, info.sessionId)) return;
+            if (!sessionBindings.bound(nodeId, info)) note("sessionBindFailed", { nodeId });
+          },
         }
       : {}),
     bindSessionOk: (nodeId, sessionId) => {

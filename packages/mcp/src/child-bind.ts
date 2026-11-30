@@ -112,9 +112,14 @@ export async function bindChild(
 export async function rebindChild(
   opts: ChildBindOptions,
   nodeId: unknown,
+  /**
+   * いま持っているノードのトークン（#344）。渡すと `Authorization: Bearer` に添える。daemon は、このノードのトークンと確かめられたとき、
+   * 記録の session_id と違っていても、いまのセッションの ID に結び直す（フックが未紐付けと拒否し続けるのを、子が自力で戻す）。
+   */
+  token?: string,
 ): Promise<Result<ChildCredential> | undefined> {
   if (!isSafeId(nodeId) || !isSessionIdShape(opts.sessionId)) return undefined;
-  return postBind(opts, nodeId, undefined);
+  return postBind(opts, nodeId, undefined, token);
 }
 
 const isSessionIdShape = (s: string | undefined): s is string => isSessionId(s);
@@ -123,6 +128,7 @@ async function postBind(
   opts: ChildBindOptions,
   nodeId: string,
   bindCode: string | undefined,
+  bearer?: string,
 ): Promise<Result<ChildCredential>> {
   let expectedDaemonId: string | undefined;
   if (opts.verifier !== undefined) {
@@ -151,7 +157,10 @@ async function postBind(
       method: "POST",
       redirect: "error",
       signal: controller.signal,
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...(bearer === undefined ? {} : { authorization: `Bearer ${bearer}` }),
+      },
       body: JSON.stringify({
         nodeId,
         ...(bindCode === undefined ? {} : { bindCode }),

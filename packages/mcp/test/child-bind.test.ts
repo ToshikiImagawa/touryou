@@ -4,7 +4,7 @@ import { ok, type Result } from "@touryou/core";
 import { describe, expect, it } from "vitest";
 import { bindChild } from "../src/child-bind.js";
 import type { Relay } from "../src/relay.js";
-import { createToolServer } from "../src/server.js";
+import { BOUND_NOTE, createToolServer } from "../src/server.js";
 
 // CLI の子の紐付け（mcp の child_bind）。
 const relayAs = (role: string, nodeId: string, calls: string[] = []): Relay => ({
@@ -36,7 +36,7 @@ const connect = async (bind: (n: unknown, c: unknown) => Promise<Result<Relay>>)
 };
 
 describe("child_bind の道具", () => {
-  it("紐付けに成功すると、子のロールの道具に切り替わり、child_bind は消える", async () => {
+  it("紐付けに成功すると、子のロールの道具に切り替わる（child_bind は、結び直しのために残る。#344）", async () => {
     const calls: string[] = [];
     const s = await connect(async () => ok(relayAs("child", "a", calls)));
     expect(await s.names()).toContain("child_bind");
@@ -45,13 +45,13 @@ describe("child_bind の道具", () => {
     expect(r.body).toMatchObject({ bound: true, nodeId: "a", role: "child" });
     expect((r.body as { next?: string }).next).toContain("inbox_fetch");
     const after = await s.names();
-    expect(after).not.toContain("child_bind");
+    expect(after).toContain("child_bind");
     expect(after).toContain("report_progress");
     expect(after).not.toContain("node_spawn");
     expect((await s.call("whoami")).body).toEqual({
       nodeId: "a",
       role: "child",
-      note: "紐付け済み。child_bind は道具の一覧から消える（mcp が切れたのではない）。ほかの子の道具はそのまま使える",
+      note: BOUND_NOTE,
     });
     expect((r.body as { note?: string }).note).toContain("mcp が切れたのではない");
     await s.call("report_progress", { text: "x" });
@@ -69,7 +69,7 @@ describe("child_bind の道具", () => {
     expect(r.isError).toBe(false);
     expect(r.body).toMatchObject({ bound: true, nodeId: "sub", role: "integrator" });
     const after = await s.names();
-    expect(after).not.toContain("child_bind");
+    expect(after).toContain("child_bind");
     expect(after).toContain("node_spawn");
     expect(after).toContain("inbox_fetch");
     // サブ統括は、自分の親へ完了を報告できる（子の操作を持つ。子の受信箱は child_inbox）
@@ -216,7 +216,7 @@ describe("紐付け待ち（pending）の道具", () => {
     await call("child_bind", { nodeId: "a", bindCode: "X" });
     const after = await names();
     expect(after).toContain("report_progress");
-    expect(after).not.toContain("child_bind");
+    expect(after).toContain("child_bind");
     expect(after).not.toContain("node_spawn");
   });
 });
@@ -252,7 +252,7 @@ describe("401 のあと、紐付け待ちに戻る", () => {
     await Promise.all([server.connect(a), client.connect(b)]);
     const names = async () => (await client.listTools()).tools.map((t) => t.name);
     await client.callTool({ name: "child_bind", arguments: { nodeId: "a", bindCode: "X" } });
-    expect(await names()).not.toContain("child_bind");
+    expect(await names()).toContain("child_bind");
     store.clear(); // daemon の 401
     expect((await names()).sort()).toEqual(["child_bind", "whoami"]);
     const again = (await client.callTool({

@@ -6,6 +6,8 @@
  *   本人が外せると、盗まれたトークンで外して、別のセッションで結び直せてしまう。
  * - 記録（`node.hookUnbound`。外した者は actor）に成功してから外す（記録できなければ、外さない）。記録と外す処理は同期の処理の
  *   中で続けて行うので、その間に別のセッションが結ぶことはない。session_id は記録に書かない。
+ * - 外すのは、トークンつきのフックの結び付け（メモリ）と、トークンなしのフックが引く記録（`node.sessionBound`。`node.hookUnbound` の
+ *   適用で状態の sessionId が消える）の両方（#344）。
  * - 同じ requestId の再送は、もう一度は外さない（再送のあいだに結んだ、新しいセッションを外さないため）。結果は `{ unbound: false, duplicate: true }`。
  */
 
@@ -71,14 +73,19 @@ export function createHookHandlers(deps: HookHandlerDeps) {
       const actor = human ? ({ human: true } as const) : { nodeId: caller };
       if (alreadyApplied(state, actor, req.requestId))
         return { ok: true, value: { unbound: false, duplicate: true } };
-      const hadBinding = sessions.has(nodeId);
+      // 結び付けは 2 つ: トークンつきのフック（メモリの SessionBinder）と、トークンなしのフックが引く記録（node.sessionBound の
+      // session_id）。記録のほうは、`node.hookUnbound` の適用（記録の追記）で状態から消える。追記の前に有無を見る
+      const hadRecord = state.nodes.some((n) => n.id === nodeId && n.sessionId !== undefined);
+      const hadBinding = sessions.has(nodeId) || hadRecord;
       const r = log.append({
         requestId: derivedRequestId(actor, req.requestId, 0),
         actor,
         body: { type: "node.hookUnbound", payload: { nodeId, hadBinding } },
       });
       if (!r.ok) return fail(r.error.code, r.error.cause, ...r.error.nextActions);
-      return { ok: true, value: { unbound: sessions.unbind(nodeId), duplicate: false } };
+      // 両方を外す（`||` の短絡で、メモリの結び付けを外さないことがないように、先に評価する）
+      const unboundMemory = sessions.unbind(nodeId);
+      return { ok: true, value: { unbound: unboundMemory || hadRecord, duplicate: false } };
     },
 
     /**

@@ -52,6 +52,7 @@ const rig = async (opts: { cli?: boolean } = {}) => {
   });
   const bind = createBindCodes({ clock: () => now });
   const recorded = new Map<string, string>();
+  const relinked: { nodeId: string; sessionId: string }[] = [];
   const logs: ApiLogEvent[] = [];
   let invalid = 0;
   let bound = 0;
@@ -66,6 +67,12 @@ const rig = async (opts: { cli?: boolean } = {}) => {
             gitIsFile: (t) => t.startsWith("/w/trees/"),
           }),
           rebindOk: (nodeId: string, sessionId: string) => recorded.get(nodeId) === sessionId,
+          // Desktop のノードは、compose.ts の sessionRelinkOk が断る。ここでは CLI の子だけなので、常に許す
+          sessionRelinkOk: () => true,
+          onSessionRelinked: (nodeId: string, info: { sessionId: string }) => {
+            relinked.push({ nodeId, sessionId: info.sessionId });
+            recorded.set(nodeId, info.sessionId);
+          },
         }
       : {}),
     onBindSucceeded: (nodeId, info) => {
@@ -103,8 +110,8 @@ const rig = async (opts: { cli?: boolean } = {}) => {
       cwd: "/w/trees/a",
       ...(sid.length === 1 && sid[0] === undefined ? {} : { sessionId: sid[0] ?? "s-1" }),
     });
-  const rebind = (body: Record<string, unknown> = {}) =>
-    post("/v1/bind", { nodeId: "a", cwd: "/w/trees/a", sessionId: "s-1", ...body });
+  const rebind = (body: Record<string, unknown> = {}, headers: Record<string, string> = {}) =>
+    post("/v1/bind", { nodeId: "a", cwd: "/w/trees/a", sessionId: "s-1", ...body }, headers);
   const report = (token: string) =>
     post(
       "/v1/request",
@@ -118,6 +125,8 @@ const rig = async (opts: { cli?: boolean } = {}) => {
     report,
     post,
     logs,
+    relinked,
+    recorded,
     invalid: () => invalid,
     bound: () => bound,
     advance: (ms: number) => (now += ms),
@@ -293,6 +302,60 @@ describe("つなぎ直し（POST /v1/bind。コードなし）", () => {
     r.credentials.revokeNode("a");
     expect((await r.rebind()).status).toBe(401);
     expect(r.invalid()).toBe(1);
+  });
+
+  it("いまのトークンを添えれば、session_id が記録と違っても、いまのセッションに結び直せる（#344。/clear・--resume のあと）", async () => {
+    const r = await rig();
+    const old = (await r.first()).json.value?.token as string;
+    // トークンなしでは、これまでどおり断る（session_id が違う）
+    expect((await r.rebind({ sessionId: "s-new" })).status).toBe(401);
+    expect(r.relinked).toEqual([]);
+    const res = await r.rebind({ sessionId: "s-new" }, { authorization: `Bearer ${old}` });
+    expect(res.status).toBe(200);
+    const token = res.json.value?.token as string;
+    expect(token).not.toBe(old);
+    expect((await r.report(token)).status).toBe(200);
+    expect((await r.report(old)).status).toBe(401);
+    // 記録が、いまのセッションの session_id に替わった（フックが引けるようになる）
+    expect(r.relinked).toEqual([{ nodeId: "a", sessionId: "s-new" }]);
+    expect(r.recorded.get("a")).toBe("s-new");
+    expect(r.logs).toContainEqual(
+      expect.objectContaining({ event: "bindSucceeded", route: "relink" }),
+    );
+    // 記録と同じ session_id なら、これまでどおりのつなぎ直し（記録を書き直さない）
+    expect((await r.rebind({ sessionId: "s-new" })).status).toBe(200);
+    expect(r.relinked).toHaveLength(1);
+  });
+
+  it("結び直しは、いまのトークンが合うときだけ。違うトークン・別のノードのトークン・人間のトークンは断る（#344）", async () => {
+    const r = await rig();
+    await r.first();
+    const wrong = await r.rebind(
+      { sessionId: "s-new" },
+      { authorization: `Bearer ${"z".repeat(43)}` },
+    );
+    expect(wrong.status).toBe(401);
+    const otherNode = r.credentials.issueNodeToken("root", "integrator");
+    const other = await r.rebind({ sessionId: "s-new" }, { authorization: `Bearer ${otherNode}` });
+    expect(other.status).toBe(401);
+    const human = await r.rebind(
+      { sessionId: "s-new" },
+      { authorization: "Bearer human-token-human-token-human-token-1234" },
+    );
+    expect(human.status).toBe(401);
+    expect(r.relinked).toEqual([]);
+    expect(r.recorded.get("a")).toBe("s-1");
+  });
+
+  it("結び直しでも、cwd が作業ツリーでなければ断る（#344）", async () => {
+    const r = await rig();
+    const old = (await r.first()).json.value?.token as string;
+    const res = await r.rebind(
+      { sessionId: "s-new", cwd: "/home/x/repo" },
+      { authorization: `Bearer ${old}` },
+    );
+    expect(res.status).toBe(401);
+    expect(r.relinked).toEqual([]);
   });
 
   it("Desktop の木（rebindOk なし）は、コードなしの bind を必ず断る", async () => {

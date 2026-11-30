@@ -55,6 +55,8 @@ const setup = async (opts: {
       headers: { "content-type": "application/json", "x-touryou-daemon-id": identity.daemonId },
     });
   const bindBodies: Record<string, unknown>[] = [];
+  /** bind の要求ごとの Authorization ヘッダ（なければ undefined）。 */
+  const bindAuth: (string | undefined)[] = [];
   let rebindStatus: BindStatus = opts.rebindStatus ?? 200;
   let codeStatus: BindStatus = opts.codeStatus ?? 200;
   const whoami = { calls: 0, failures: opts.whoamiFailures ?? 0 };
@@ -72,6 +74,7 @@ const setup = async (opts: {
     if (url.pathname === "/v1/bind") {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       bindBodies.push(body);
+      bindAuth.push((init?.headers as Record<string, string> | undefined)?.authorization);
       // コードつきは通す。コードなし（結び直し）は、試験が決めた状態
       const status = body.bindCode === undefined ? rebindStatus : codeStatus;
       if (status === 429) return json(429, { ok: false, error: { code: "rateLimited" } });
@@ -143,6 +146,7 @@ const setup = async (opts: {
     };
   return {
     bindBodies,
+    bindAuth,
     credentials,
     logs,
     woke,
@@ -235,14 +239,43 @@ describe("自動の紐付け（紐付け待ちの mcp が、自分で戻す）",
     await r.stop();
   });
 
-  it("自動の紐付けが先に済んだあとに、子の AI が child_bind を呼んでも、失敗にならない（もう一度送らない）", async () => {
+  it("自動の紐付けが先に済んだあとに、子の AI が child_bind を呼んでも、失敗にならない（コードは送らず、トークンを添えた結び直しになる。#344）", async () => {
     const r = await setup({});
     await flush();
     expect(r.credentials.get()).toBeDefined();
     const res = await r.call("child_bind");
     expect(res.isError).not.toBe(true);
     expect(JSON.parse(res.content[0]?.text ?? "{}")).toMatchObject({ bound: true, nodeId: "a" });
-    expect(r.bindBodies).toHaveLength(1);
+    // 自動の結び直し（トークンなし）のあとに、child_bind が、いまのトークンを添えた結び直しを 1 回送る（コードは送らない）
+    expect(r.bindBodies).toHaveLength(2);
+    expect(r.bindBodies.filter((b) => b.bindCode !== undefined)).toHaveLength(0);
+    expect(r.bindBodies[1]).toMatchObject({ nodeId: "a", sessionId: "s-1" });
+    expect(r.bindAuth[0]).toBeUndefined();
+    expect(r.bindAuth[1]).toBe(`Bearer ${TOKEN}`);
+    await r.stop();
+  });
+
+  it("紐付け済みでも child_bind は一覧に残り、引数なしで呼ぶたびに、トークンを添えた結び直しを送る（フックの session_id との食い違いを子が戻す。#344）", async () => {
+    const r = await setup({});
+    await flush();
+    expect(await r.names()).toContain("child_bind");
+    expect(await r.names()).toContain("report_progress");
+    const res = await r.call("child_bind");
+    expect(res.isError).not.toBe(true);
+    // 結び直しが断られたら（記録と食い違い、トークンも通らない）、失敗として返す。紐付け済みとはみなさない
+    r.setRebindStatus(401);
+    const ng = await r.call("child_bind");
+    expect(ng.isError).toBe(true);
+    await r.stop();
+  });
+
+  it("紐付け済みで child_bind に引数を渡すと、これまでどおり断る（結び直しは引数なしだけ）", async () => {
+    const r = await setup({});
+    await flush();
+    const before = r.bindBodies.length;
+    const res = await r.call("child_bind", { nodeId: "a", bindCode: CODE });
+    expect(res.isError).not.toBe(true); // 自動の紐付けが先に済んでいる: 失敗にしない（従来どおり）
+    expect(r.bindBodies).toHaveLength(before);
     await r.stop();
   });
 

@@ -316,7 +316,8 @@ export type EventBody =
   | {
       /**
        * フックの受け口の `session_id` の結び付けを外した記録。外した者は封筒の `actor`（人間か祖先の統合ノード）。
-       * 結び付けは daemon のメモリだけにあるので、状態は変えない（記録のみ）。session_id は書かない。
+       * トークンつきのフックの結び付け（daemon のメモリだけ）に加え、トークンなしのフックが引く記録（`node.sessionBound` の
+       * session_id）も外す（状態の `sessionId` を消す）。session_id は書かない。
        */
       readonly type: "node.hookUnbound";
       readonly payload: {
@@ -328,7 +329,7 @@ export type EventBody =
   | {
       /**
        * CLI の子の紐付け（`POST /v1/bind`）で、子のセッションの session_id をノードに結んだ記録。正しい紐付けのコード
-       * （一回限り）で紐付けたときだけ書く。後の記録が前を置き換える。session_id は秘密ではない（トークン・コードは書かない）。
+       * （一回限り）で紐付けたとき、または、いまのノードのトークンを添えた結び直し（#344）のときに書く。後の記録が前を置き換える。session_id は秘密ではない（トークン・コードは書かない）。
        */
       readonly type: "node.sessionBound";
       readonly payload: { readonly nodeId: string; readonly sessionId: string };
@@ -2609,7 +2610,14 @@ function step(d: Draft, raw: unknown): Result<boolean, FoldFailure> {
       const { nodeId, hadBinding } = p;
       if (!isId(nodeId) || typeof hadBinding !== "boolean")
         return invalid(seq, "node.hookUnbound の payload");
-      if (nodeAt(d, nodeId) === undefined) return unknownNode(seq, nodeId);
+      const node = nodeAt(d, nodeId);
+      if (node === undefined) return unknownNode(seq, nodeId);
+      // トークンなしのフック（session_id で引く）の結び付け（node.sessionBound）も外す。外さないと、外したあとも古い
+      // session_id がノードに残り、新しいセッションが結べず、フックが未紐付けと拒否し続ける（#344）
+      if (node.sessionId !== undefined) {
+        const { sessionId: _sessionId, ...rest } = node;
+        d.nodes[d.nodeIdx.get(nodeId) as number] = freezeRecord(rest);
+      }
       return commit();
     }
 

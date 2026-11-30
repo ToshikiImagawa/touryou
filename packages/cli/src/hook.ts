@@ -399,7 +399,7 @@ export function noneMessage(noneReason: unknown, state: unknown): string {
     return "cwd が子の作業ツリーの外にある。作業ツリーの中で実行する";
   }
   const bindTool = `mcp__plugin_${PLUGIN_NAME}_node__child_bind`;
-  return `touryou の子の作業ツリーで、まだ紐付けが済んでいない（または、紐付けが外れた・daemon がこのセッションを子と認めない）。先に ${bindTool} を引数なしで呼ぶ。それでも通らないときは、自分で原因を探したり別の手を試したりしない。つなぎ直せなければ、daemon が親の受信箱に「紐付けをやり直して」を出すので、親が紐付けを出し直す（node_bindCode）まで待つ`;
+  return `touryou の子の作業ツリーで、まだ紐付けが済んでいない（または、紐付けが外れた・daemon がこのセッションを子と認めない）。先に ${bindTool} を引数なしで呼ぶ（touryou の道具が「紐付け済み」と答えていても、呼ぶ。/clear・--resume などでセッションの ID が変わると、フックの記録と食い違う。この道具が、いまのセッションに結び直す）。それでも通らないときは、自分で原因を探したり別の手を試したりしない。つなぎ直せなければ、daemon が親の受信箱に「紐付けをやり直して」を出すので、親が紐付けを出し直す（node_bindCode）まで待つ`;
 }
 
 /** フックを 1 回実行する。例外を出さない（予期しない失敗も、PreToolUse は拒否・受動のイベントは通す）。 */

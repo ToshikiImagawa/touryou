@@ -30,6 +30,12 @@ const state = (): OrchState => {
       type: "node.created",
       payload: { nodeId: "z", role: "implement", parentId: "root", dependsOn: [] },
     }),
+    // サブ統括（親のいる統合ノード）。子と同じに、session_id で引いたフックの対象（#344）
+    ev({
+      type: "node.created",
+      payload: { nodeId: "m", role: "integrator", parentId: "root", dependsOn: [] },
+    }),
+    ev({ type: "node.stateChanged", payload: { nodeId: "m", event: { type: "start" } } }),
   ]);
   if (!r.ok) throw new Error(r.error.code);
   return r.value;
@@ -220,12 +226,26 @@ describe("POST /v1/hook（トークンなし・session_id で引く）", () => {
     expect(calls).toEqual([]);
   });
 
-  it("統合ノードに結んだ session_id は、none（子だけ）", async () => {
+  it("根（親のいない統合ノード）に結んだ session_id は、none（範囲を持たない）", async () => {
     calls.length = 0;
     const r = await start(policy);
     r.table.register("s-r", "root", WT);
     expect(await post(r.url, pre("Write", "s-r"))).toEqual(UNBOUND);
     expect(calls).toEqual([]);
+  });
+
+  it("サブ統括（親のいる統合ノード）に結んだ session_id は、子と同じに範囲で判定する（#344。未紐付けと誤認しない）", async () => {
+    calls.length = 0;
+    const r = await start(policy);
+    r.table.register("s-m", "m", WT);
+    const ng = await post(r.url, pre("Write", "s-m"));
+    expect(ng.json).toEqual({ ok: true, value: { decision: "deny", reason: "範囲外" } });
+    const ok = await post(r.url, pre("Read", "s-m"));
+    expect(ok.json).toEqual({ ok: true, value: { decision: "allow" } });
+    expect(calls).toEqual([
+      ["m", "Write", WT, "sessionIdOnly"],
+      ["m", "Read", WT, "sessionIdOnly"],
+    ]);
   });
 });
 
