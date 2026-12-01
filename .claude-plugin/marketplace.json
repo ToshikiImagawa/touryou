@@ -10,11 +10,11 @@
     {
       "name": "touryou",
       "description": "統合セッション 1 対 作業セッション n の木構造で Claude セッションを束ねるオーケストレーター。macOS（Apple Silicon）のみ対応。daemon などの本体は /setup で GitHub Release から取得する",
-      "version": "0.1.7",
+      "version": "0.1.8-rc.0",
       "source": {
         "source": "archive",
-        "url": "https://github.com/comcreate/touryou/releases/download/v0.1.7/touryou-0.1.7.zip",
-        "sha256": "a2b29168a826e64189b1dd233a89ed2c9ab9233b9e45b3ff0cff62b28aea7718"
+        "url": "https://github.com/ToshikiImagawa/touryou/releases/download/v0.1.8-rc.0/touryou-0.1.8-rc.0.zip",
+        "sha256": "8658329ade92ff80a973dfa6fe1298098a72030726ba1268a8a035ea2b7a286d"
       }
     }
   ]
