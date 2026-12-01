@@ -53,6 +53,8 @@ const makeTarball = (extra) => {
   chmodSync(join(app, "MacOS", "TouRyouMenu"), 0o755);
   writeFileSync(join(app, "Info.plist"), "");
   writeFileSync(join(app, "Resources", "AppIcon.icns"), "");
+  writeFileSync(join(app, "Resources", "menubar-template.png"), "");
+  writeFileSync(join(app, "Resources", "menubar-template@2x.png"), "");
   symlinkSync("../TouRyou.app/Contents/MacOS/TouRyou", join(top, "bin", "node"));
   mkdirSync(join(top, "lib", "dist"), { recursive: true });
   writeFileSync(join(top, "lib", "dist", "bin.js"), "");

@@ -39,7 +39,7 @@ top="$(ls "$work/x")"
   # macOS の配布物（#73）: launchd が起こすのは TouRyou.app の中の node。bin/node は、そこへの相対のリンク（node は 1 つだけ）
   case "${top}" in
     *darwin*)
-      for f in TouRyou.app/Contents/MacOS/TouRyou TouRyou.app/Contents/Info.plist TouRyou.app/Contents/Resources/AppIcon.icns; do
+      for f in TouRyou.app/Contents/MacOS/TouRyou TouRyou.app/Contents/Info.plist TouRyou.app/Contents/Resources/AppIcon.icns TouRyou.app/Contents/Resources/menubar-template.png TouRyou.app/Contents/Resources/menubar-template@2x.png; do
         [ -f "$work/x/${top}/$f" ] && [ ! -L "$work/x/${top}/$f" ] || { echo "検査に当たった: TouRyou.app の ${f} がない（または、リンク）" >&2; rc=1; }
       done
       # メニューバーの部品（#291。packages/menubar/TouRyouMenu.swift を dist-build.sh が swiftc で作る）。supervisor が起こすので、通常のファイルで実行できること

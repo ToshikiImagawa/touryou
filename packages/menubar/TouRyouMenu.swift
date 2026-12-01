@@ -10,6 +10,17 @@ import Foundation
 let touryouPath = NSHomeDirectory() + "/.touryou/current/bin/touryou"
 let refreshInterval: TimeInterval = 30
 
+/// このメニューを起こしたときの版（入れ物の Info.plist）。`current` のリンクは版上げで付け替わるので、起動時に 1 回だけ読む。
+/// 「入っている版」（supervisor status の installedVersion）と違うとき、メニューの部品が古いまま動いていると分かる。
+let runningVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+
+/// メニューバーのアイコン（Contents/Resources/menubar-template.png と @2x。テンプレート画像なので、明るさ・暗さに合わせて色が付く）。なければ文字にする。
+let menuBarIcon: NSImage? = {
+    let image = Bundle.main.image(forResource: "menubar-template")
+    image?.isTemplate = true
+    return image
+}()
+
 struct Entry {
     let config: String
     let repoRoot: String
@@ -93,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var timer: Timer? = nil
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        statusItem.button?.title = "TouRyou"
+        setStatusTitle(failing: false)
         rebuildMenu()
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: refreshInterval, repeats: true) { _ in
@@ -114,6 +125,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// アイコンがあればアイコン（失敗のときは横に「!」）、なければ文字を出す。
+    private func setStatusTitle(failing: Bool) {
+        guard let button = statusItem.button else { return }
+        if let icon = menuBarIcon {
+            button.image = icon
+            button.imagePosition = failing ? .imageLeft : .imageOnly
+            button.title = failing ? "!" : ""
+        } else {
+            button.title = failing ? "TouRyou !" : "TouRyou"
+        }
+        button.toolTip = "TouRyou"
+    }
+
     private func plainItem(_ title: String) -> NSMenuItem {
         // action がないので、押せない（表示だけ）
         return NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -123,7 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         if let snap = snapshot {
             let failing = snap.entries.contains { $0.failureKind != nil }
-            statusItem.button?.title = failing ? "TouRyou !" : "TouRyou"
+            setStatusTitle(failing: failing)
             if let error = snap.error {
                 menu.addItem(plainItem("状態を読めない: \(error)"))
             } else if !snap.supervisorLoaded {
@@ -149,7 +173,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if let version = snap.installedVersion {
                 menu.addItem(NSMenuItem.separator())
-                menu.addItem(plainItem("入っている版: \(version)（動いている版と違うかも）"))
+                if let running = runningVersion, running != version {
+                    // 版上げのあと、このメニューの部品は古い版のまま動いている
+                    menu.addItem(plainItem("入っている版: \(version)（このメニューは \(running) のまま動いている）"))
+                } else {
+                    menu.addItem(plainItem("入っている版: \(version)"))
+                }
             }
         } else {
             menu.addItem(plainItem("状態を読み込み中…"))

@@ -46,7 +46,7 @@ macOS（arm64）で、`touryou-daemon` を、ログイン時に自動で動か�
 | 実体 | `TouRyou.app/Contents/MacOS/TouRyouMenu`。ソースは `packages/menubar/TouRyouMenu.swift`（AppKit の `NSStatusItem`。Dock には出ない〔`.accessory`〕）。`scripts/dist-build.sh` が、Mac のビルドのときだけ、`swiftc` で作り、先に単独で ad-hoc の署名をしてから、`TouRyou.app` を署名する |
 | 最低の macOS | **13.5**（`-target arm64-apple-macosx13.5`）。同梱の Node 22 の公式の配布物が macOS 13.5 以上を求めるので、部品だけ低くしても動かない |
 | 読むもの | 30 秒ごとに `$HOME/.touryou/current/bin/touryou supervisor status --json` を実行して読む。トークン・`stateDir` は扱わない（`status --json` にも出ない） |
-| 出すもの | リポジトリ名（`repoRoot` の末尾。設定のパスは tooltip）・状態（動いている・停止・応答なし・起動に失敗中〔`backoff`・`startFailed`〕・設定の問題）・入っている版（「動いている版と違うかも」の注意書き） |
+| 出すもの | リポジトリ名（`repoRoot` の末尾。設定のパスは tooltip）・状態（動いている・停止・応答なし・起動に失敗中〔`backoff`・`startFailed`〕・設定の問題）・入っている版（このメニューを起こした版と違うときだけ「このメニューは <版> のまま動いている」と添える）。メニューバーには、文字ではなく TouRyou のアイコン（`Contents/Resources/menubar-template.png`・`@2x`。テンプレート画像）を出す。失敗中は横に「!」。アイコンが読めないときは文字「TouRyou」 |
 | 操作 | **3 つだけ**: 状態画面を開く（`touryou ui --config <設定>`）・daemon の起動し直し（`touryou supervisor restart --config <設定>`。確認の文を出す）・メニューを閉じる（部品の終了）。`apply`・`uninstall` は出さない |
 | 起こし方 | supervisor が、**起動のとき 1 回だけ**、detached・unref の子として起こす（daemon と同じ作り。`packages/cli/src/menubar.ts`）。`$HOME/.touryou/menubar.pid`（0600）の pid が生きていれば、起こさない（二重に起こさない）。実行ファイルがなければ（macOS でない・前の版）、何もしない。ログは `$HOME/.touryou/logs/menubar.log` |
 | 閉じたあと | 毎周は起こさないので、「メニューを閉じる」で終えたものは、次に supervisor が起動する（ログイン・`supervisor apply`・`/touryou:service restart` など）まで、戻らない |

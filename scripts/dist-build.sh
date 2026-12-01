@@ -188,6 +188,8 @@ PLIST
     [ "${sz}" = 512 ] || sips -z "$((sz * 2))" "$((sz * 2))" "${root}/assets/icon/icon-512.png" --out "${iconset}/icon_${sz}x${sz}@2x.png" >/dev/null
   done
   iconutil -c icns "${iconset}" -o "${app}/Contents/Resources/AppIcon.icns"
+  # メニューバーのアイコン（テンプレート画像。TouRyouMenu が Contents/Resources から読む）
+  cp "${root}/assets/icon/menubar-template.png" "${root}/assets/icon/menubar-template@2x.png" "${app}/Contents/Resources/"
   # メニューバーの部品（#291）: Swift の単体の実行ファイルを、Mac のビルドのときだけ作り、TouRyou.app の中（Contents/MacOS/TouRyouMenu）に置く。codesign の前。
   # 最低の macOS は 13.5（同梱の Node 22 の公式の配布物が、macOS 13.5 以上を求めるため。それより低くしても、node が動かない）。docs/launchd.md
   # -swift-version 5: 部品は単純な AppKit の 1 ファイル。Swift 6 の厳密な並行性の検査は、使わない
