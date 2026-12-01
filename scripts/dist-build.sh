@@ -11,7 +11,12 @@ set -euo pipefail
 out="${1:?出力のディレクトリ（絶対パス）を渡す}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 os="$(uname -s | tr '[:upper:]' '[:lower:]')"
-arch="$(uname -m)"
+host_arch="$(uname -m)"
+# DIST_TARGET_ARCH（arm64・x86_64）があれば、その CPU の配布物を作る（交差ビルド。macOS arm64 の runner が割り当てられないときの、Intel の runner での代替）。
+# 交差ビルドでは、作った node・ネイティブを実行できないので、実行して確かめる手順を省く（cross=1）。実行の確認は、arm64 の Mac で行う（docs/release.md）
+arch="${DIST_TARGET_ARCH:-$host_arch}"
+cross=0
+[ "$arch" = "$host_arch" ] || cross=1
 case "$arch" in arm64|aarch64) narch=arm64 ;; *) narch=x64 ;; esac
 node_version="${DIST_NODE_VERSION:-22.20.0}"
 name="touryou-${os}-${arch}"
@@ -127,8 +132,8 @@ echo "検査したバイナリ: ${nbins} 個（すべて ${want_kind} ${want_arc
 [ -f "${node_bin}" ] && [ -f "${stage}/bin/node" ] || { echo "同梱の node がない（${node_bin#"${stage}"/}・bin/node）" >&2; exit 1; }
 bs_nodes="$(find "${stage}"/lib/node_modules/.pnpm/better-sqlite3@*/node_modules/better-sqlite3/prebuilds -name "${os}-${narch}.node" -type f 2>/dev/null || true)"
 [ -n "$bs_nodes" ] || { echo "better-sqlite3 のネイティブ（prebuilds/${os}-${narch}.node）が配布物にない" >&2; exit 1; }
-# 配布物の node で、better-sqlite3 のネイティブを実際に読めること（:memory: を 1 回開く）
-if ! (cd "${stage}/lib" && "${stage}/bin/node" -e 'const D=require("better-sqlite3");const db=new D(":memory:");if(db.prepare("select 1 as x").get().x!==1)throw new Error("select 1");db.close()'); then
+# 配布物の node で、better-sqlite3 のネイティブを実際に読めること（:memory: を 1 回開く）。交差ビルドでは実行できないので省く
+if [ "$cross" = 0 ] && ! (cd "${stage}/lib" && "${stage}/bin/node" -e 'const D=require("better-sqlite3");const db=new D(":memory:");if(db.prepare("select 1 as x").get().x!==1)throw new Error("select 1");db.close()'); then
   echo "配布物の node で better-sqlite3 を読めない（ネイティブが Node の版・OS・CPU に合わない、または入っていない）" >&2; exit 1
 fi
 # ほかの OS・CPU のネイティブが残っていないこと
@@ -157,8 +162,10 @@ launcher touryou-daemon dist/bin.js
 launcher touryou-mcp node_modules/@touryou/mcp/dist/bin.js
 launcher touryou node_modules/@touryou/cli/dist/bin.js
 # launchd の plist と同じ起こし方（起動スクリプト・環境変数なしで、同梱の node で直に）で、版の印が読めること（#64）
-got="$(env -i "${stage}/bin/node" "${stage}/lib/dist/bin.js" --version)"
-[ "${got}" = "${dist_version}" ] || { echo "同梱の node で直に起こした daemon の --version が ${got}（期待は ${dist_version}）" >&2; exit 1; }
+if [ "$cross" = 0 ]; then
+  got="$(env -i "${stage}/bin/node" "${stage}/lib/dist/bin.js" --version)"
+  [ "${got}" = "${dist_version}" ] || { echo "同梱の node で直に起こした daemon の --version が ${got}（期待は ${dist_version}）" >&2; exit 1; }
+fi
 
 if [ "$os" = darwin ]; then
   echo "== TouRyou.app の Info.plist・アイコンを置き、入れ物ごと手元の署名（ad-hoc）にする（#73）"
@@ -211,9 +218,11 @@ PLIST
   printf '%s\n' "${sig}" | grep -q '^Signature=adhoc$' || { echo "TouRyou.app の署名が ad-hoc でない" >&2; printf '%s\n' "${sig}" >&2; exit 1; }
   printf '%s\n' "${sig}" | grep -q "^Identifier=${bundle_id}\$" || { echo "TouRyou.app の署名の Identifier が ${bundle_id} でない" >&2; printf '%s\n' "${sig}" >&2; exit 1; }
   # 署名し直した node が動き、better-sqlite3 を読めること（入れ物の中の node と、bin/node のリンクの両方で）
-  (cd "${stage}/lib" && "${node_bin}" -e 'const D=require("better-sqlite3");new D(":memory:").close()') || { echo "署名し直した node で better-sqlite3 を読めない" >&2; exit 1; }
-  got="$(env -i "${node_bin}" "${stage}/lib/dist/bin.js" --version)"
-  [ "${got}" = "${dist_version}" ] || { echo "TouRyou.app の node で起こした daemon の --version が ${got}" >&2; exit 1; }
+  if [ "$cross" = 0 ]; then
+    (cd "${stage}/lib" && "${node_bin}" -e 'const D=require("better-sqlite3");new D(":memory:").close()') || { echo "署名し直した node で better-sqlite3 を読めない" >&2; exit 1; }
+    got="$(env -i "${node_bin}" "${stage}/lib/dist/bin.js" --version)"
+    [ "${got}" = "${dist_version}" ] || { echo "TouRyou.app の node で起こした daemon の --version が ${got}" >&2; exit 1; }
+  fi
 fi
 
 echo "== tar.gz にする（再現性: mtime・所有者を固定。macOS の拡張属性は入れない）"

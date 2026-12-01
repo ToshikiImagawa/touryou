@@ -109,6 +109,8 @@ claude plugin marketplace add comcreate/touryou
 
 配布物の対象は、**macOS の arm64（Apple Silicon）のみ**（決定）。`dist` の matrix は `macos-15` だけ。**macOS の Intel（x64）と Windows（x64）は、将来の課題**（Linux も対象外）。`scripts/dist-build.sh` は、x64 の分岐を残している（手元の確認のため）が、リリースには使わない。
 
+**macOS arm64 の runner が割り当てられないときの代わり**: `release.yml` の `dist` が、runner を割り当てられずに（ジョブの段が 1 つも始まらずに）落ちたときだけ、`dist-gate` が見分け、`dist-fallback`（`macos-15-intel`）が、`DIST_TARGET_ARCH=arm64` で `scripts/dist-build.sh` を回し、**同じ darwin-arm64 の配布物を交差ビルド**する（配布物の名前・数・checksums は変わらない。`release` は、`dist` か `dist-fallback` のどちらかが通れば動く）。Intel の runner では arm64 の node・ネイティブを実行できないので、実行して確かめる手順（better-sqlite3 の読み込み・`--version`・`dist-smoke.sh`）は省き、形の検査（`dist-check.sh`・Mach-O arm64・署名）だけにする。**この経路で作った配布物は、実行の確認がない**ので、rc の実機の確認（arm64 の Mac。`docs/setup-verification.md`）を必ず通してから、本番のタグを打つ。本物の失敗（ビルド・smoke）では、この経路は動かない。
+
 **macOS の Intel（x64）を足すとき**: `dist` の matrix に runner を足し、`make-checksums.mjs` の `TARGETS`、`release.yml` のファイル数・取り直しの照合の対象を広げ、実機（Intel の Mac）で確かめる。
 
 **Windows（x64）を扱うときに、作り直す範囲**（実装はしていない。見積もりの手がかり）:
@@ -238,7 +240,7 @@ project の `.claude/settings.json` の `ref`（`marketplace-v<版>`）が効く
 | `macos-capacity-rerun.yml` | ubuntu | `ci-macos.yml`・`release.yml` が失敗で終わったとき（`workflow_run`）。下の「macOS の機械が割り当てられなかったとき」 |
 | `dependabot-main-ci.yml` | ubuntu | Dependabot の PR の `ci.yml` が成功で終わったとき（`workflow_run`）。マージを待って、main で `ci.yml` を起こす |
 
-- **macOS の機械が割り当てられなかったとき**: macOS（arm64）の機械が足りない時間には、ジョブが始まらないまま、およそ 15 分で落ちる（annotations に「The job was not acquired by Runner of type hosted even after multiple attempts」）。GitHub 側の時間切れなので、`timeout-minutes` では直らない。`macos-capacity-rerun.yml` が、1 回目の実行（`run_attempt` が 1）で、落ちたジョブのすべてにその文があるときだけ、落ちたジョブを 1 回だけ走らせ直す（summary に残す）。試験が本当に落ちたとき・取り消し（cancelled）は走らせ直さない。`release.yml` は、`dist` が落ちると `release` が動かないので、走らせ直しても Release は二重にできない。2 回目も落ちたら、手で走らせ直す。checkout はせず、権限は `actions: write`・`checks: read` だけ。
+- **macOS の機械が割り当てられなかったとき**: macOS（arm64）の機械が足りない時間には、ジョブが始まらないまま、およそ 15 分で落ちる（annotations に「The job was not acquired by Runner of type hosted even after multiple attempts」）。GitHub 側の時間切れなので、`timeout-minutes` では直らない。`macos-capacity-rerun.yml` が、1 回目の実行（`run_attempt` が 1）で、落ちたジョブのすべてにその文があるときだけ、落ちたジョブを 1 回だけ走らせ直す（summary に残す）。試験が本当に落ちたとき・取り消し（cancelled）は走らせ直さない。`release.yml` は、`dist` が落ちると `release` が動かないので、走らせ直しても Release は二重にできない。`release.yml` では、さらに `dist-fallback` が、Intel の runner で arm64 を交差ビルドして代わる（上の「対象」の節）。2 回目も落ちたら、手で走らせ直す。checkout はせず、権限は `actions: write`・`checks: read` だけ。
 - macOS の runner は、ubuntu より実行の費用が大きい（public のリポジトリの標準の runner は、無料の枠の扱いが違う。GitHub の公式の記載を確かめる）。そのため、macOS は必要なときだけ動かす。
 - コミットのメールの確かめで落ちたら: GitHub の Settings → Emails で「Keep my email addresses private」を有効にし、`git config user.email "<番号>+<名前>@users.noreply.github.com"` を設定して、外れたコミットを直してから push し直す（squash のマージでは、PR のコミットの author が本文の `Co-authored-by` に入るため）。
 - どれも `concurrency` で、同じ ref（PR）の前の実行を止める。
