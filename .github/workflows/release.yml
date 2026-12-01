@@ -91,7 +91,8 @@ jobs:
   # 本物の失敗（ビルド・smoke の失敗）では動かさない（smoke を省くので、本物の失敗を通してしまうため）。
   dist-gate:
     needs: [version, dist]
-    if: always() && needs.version.result == 'success' && needs.dist.result == 'failure'
+    # runner を割り当てられなかったジョブは、約 15 分の時間切れで cancelled になる（failure ではない）。どちらも、下で段の数を見て見分ける
+    if: always() && needs.version.result == 'success' && (needs.dist.result == 'failure' || needs.dist.result == 'cancelled')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
