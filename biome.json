@@ -8,6 +8,7 @@
       "!.sdd",
       "!docs",
       "!plugin",
+      "!assets/icon/touryou.icon",
       "!packages/daemon/src/api/ui-graph-js.ts"
     ]
   },

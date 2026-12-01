@@ -172,6 +172,7 @@ if [ "$os" = darwin ]; then
   <key>CFBundleDisplayName</key><string>TouRyou</string>
   <key>CFBundleExecutable</key><string>TouRyou</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>touryou</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleShortVersionString</key><string>${dist_version}</string>
@@ -181,13 +182,9 @@ if [ "$os" = darwin ]; then
 </plist>
 PLIST
   plutil -lint "${app}/Contents/Info.plist"
-  iconset="${work}/AppIcon.iconset"
-  mkdir -p "${iconset}"
-  for sz in 16 32 128 256 512; do
-    sips -z "${sz}" "${sz}" "${root}/assets/icon/icon-512.png" --out "${iconset}/icon_${sz}x${sz}.png" >/dev/null
-    [ "${sz}" = 512 ] || sips -z "$((sz * 2))" "$((sz * 2))" "${root}/assets/icon/icon-512.png" --out "${iconset}/icon_${sz}x${sz}@2x.png" >/dev/null
-  done
-  iconutil -c icns "${iconset}" -o "${app}/Contents/Resources/AppIcon.icns"
+  # アプリのアイコン: macOS 26 の新形式（assets/icon/touryou.icon を、手元の Xcode 26 の actool で書き出したもの。明・暗・色合い）と、旧形式の .icns。
+  # CI の Xcode に依存しないよう、書き出した成果物をコミットしてコピーするだけにする。作り直す手順は assets/icon/README.md
+  cp "${root}/assets/icon/Assets.car" "${root}/assets/icon/AppIcon.icns" "${app}/Contents/Resources/"
   # メニューバーのアイコン（テンプレート画像。TouRyouMenu が Contents/Resources から読む）
   cp "${root}/assets/icon/menubar-template.png" "${root}/assets/icon/menubar-template@2x.png" "${app}/Contents/Resources/"
   # メニューバーの部品（#291）: Swift の単体の実行ファイルを、Mac のビルドのときだけ作り、TouRyou.app の中（Contents/MacOS/TouRyouMenu）に置く。codesign の前。
