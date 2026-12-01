@@ -1,6 +1,6 @@
-## AI-SDD Instructions (v5.3.3)
+## AI-SDD Instructions (v5.3.4)
 
-<!-- sdd-workflow version: "5.3.3" -->
+<!-- sdd-workflow version: "5.3.4" -->
 
 このプロジェクトは AI-SDD（AI駆動仕様駆動開発）ワークフローに従います。
 
