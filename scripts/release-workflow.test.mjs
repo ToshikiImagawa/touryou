@@ -78,15 +78,7 @@ test("release: 書き込み先のリポジトリは、この run のリポジト
   const jobs = [
     ...text.slice(text.indexOf("\njobs:\n")).matchAll(/^ {2}([A-Za-z0-9_-]+):\s*$/gm),
   ].map((m) => m[1]);
-  assert.deepEqual(jobs, [
-    "version",
-    "dist",
-    "dist-gate",
-    "dist-fallback",
-    "release",
-    "marketplace-self",
-    "cleanup",
-  ]);
+  assert.deepEqual(jobs, ["version", "dist", "release", "marketplace-self", "cleanup"]);
 });
 
 const dist = readFileSync(new URL("../.github/workflows/ci-macos.yml", import.meta.url), "utf8");
