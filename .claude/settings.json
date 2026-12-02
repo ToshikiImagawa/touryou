@@ -9,7 +9,7 @@
       "source": {
         "source": "github",
         "repo": "comcreate/touryou",
-        "ref": "marketplace-v0.1.7"
+        "ref": "marketplace-v0.1.8-rc.1"
       }
     },
     "ai-sdd-workflow": {
